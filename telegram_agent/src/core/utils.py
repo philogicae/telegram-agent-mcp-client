@@ -154,7 +154,7 @@ def pre_agent_hook(
     # covers the subagent turn after a handoff, where messages[-1] is the
     # handoff ToolMessage: the user's media sits inside the trimmed history
     # there, and dropping it can leave a dangling tool result (tool-only
-    # state -> empty Gemini contents -> "contents are required"). Keeping the
+    # state -> empty provider contents -> "contents are required"). Keeping the
     # current turn intact also guarantees the model never receives zero
     # non-tool messages, while RemoveMessage + trimmed suffix still
     # re-anchors the checkpointer to a bounded size.

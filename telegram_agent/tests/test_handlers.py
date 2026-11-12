@@ -98,9 +98,9 @@ class TestMediaToTextElevenLabs:
         transcribe.assert_awaited_once_with(b"OGG", mime="audio/ogg", seconds=None)
 
     async def test_failure_falls_back_to_a_chat_model(self, monkeypatch):
-        picks = iter(["elevenlabs-stt", "gemini-small"])
+        picks = iter(["elevenlabs-stt", "openrouter-small"])
         monkeypatch.setattr(h.LLM, "pick", staticmethod(lambda *c, **kw: next(picks)))
-        patch_llm(monkeypatch, helper="gemini-small", text="deuxieme essai")
+        patch_llm(monkeypatch, helper="openrouter-small", text="deuxieme essai")
         monkeypatch.setattr(
             elevenlabs,
             "transcribe",
@@ -121,7 +121,7 @@ class TestMediaToTextElevenLabs:
         assert "no stt-capable provider" in out
 
     async def test_image_still_uses_vision(self, monkeypatch):
-        patch_llm(monkeypatch, helper="gemini-small", text='{"subject": "x"}')
+        patch_llm(monkeypatch, helper="openrouter-small", text='{"subject": "x"}')
         out = await h._media_to_text([{"data": b"JPG", "mime_type": "image/jpeg"}])
         assert out == '{"subject": "x"}'
 
@@ -728,7 +728,7 @@ class TestVoiceTranscription:
         """
         monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
         monkeypatch.setattr(
-            h.LLM, "pick", staticmethod(lambda *caps, **kw: "gemini-small")
+            h.LLM, "pick", staticmethod(lambda *caps, **kw: "openrouter-small")
         )
 
     def pcm(self, seconds: float) -> bytes:

@@ -2,7 +2,7 @@
 
 One account covers both speech directions, replacing the two unrelated
 providers the bot used before: OpenRouter/Grok for text-to-speech and a
-multimodal chat model (Gemini) for speech-to-text. Both stay registered as the
+multimodal chat model for speech-to-text. Both stay registered as the
 fallback, so nothing regresses when ``ELEVENLABS_API_KEY`` is absent or the
 account runs out of credits.
 

@@ -27,7 +27,7 @@ uv run telegram-agent-mcp-client --agents   # verify agent config
 
 ## Testing instructions
 
-- pytest suite: `uv run pytest` (or `-n auto --dist worksteal --cov=telegram_agent` for CI parity). Tests live in `telegram_agent/tests/`; ~440 tests at ~95% line coverage. No network/Telegram/LLM calls: external boundaries are faked via `telegram_agent/tests/fakes.py`, and `conftest.py` disables `.env` loading and redirects `CONFIG_DIR`/`DATA_DIR` to a throwaway directory.
+- pytest suite: `uv run pytest` (or `-n auto --dist worksteal --cov=telegram_agent` for CI parity). Tests live in `telegram_agent/tests/`; 581 tests at ~96% line coverage. No network/Telegram/LLM calls: external boundaries are faked via `telegram_agent/tests/fakes.py`, and `conftest.py` disables `.env` loading and redirects `CONFIG_DIR`/`DATA_DIR` to a throwaway directory.
 - `uv run python -m telegram_agent.tests.test_prune` remains the manual regression runner (also exercised by `pytest` via `test_prune_pytest.py`).
 - Everything else (bot behavior end-to-end): manual QA via dev bot.
 
@@ -35,7 +35,6 @@ uv run telegram-agent-mcp-client --agents   # verify agent config
 
 - Allowlist audited 2026-08-28: keyed by Telegram user ID, all handler paths gated, groups handled (any group allowed, only allowlisted users handled), self-prompt/CLI preserved via the `"-1": "Developer"` sentinel. Closed.
 - [ ] Relay `sender` is caller-controlled - the relay token is the only gate on spoofing (`bot/relay.py`).
-- [ ] `{ENV:VAR}` substitution in MCP tool configs - tool-loading errors print the raw exception (`core/tools.py`), which may echo URLs/headers containing secrets; confirm no secrets leak into logs or `--tools` output.
 - [ ] Config writes (`/allow-user`, `/ban-user`) are last-write-wins vs manual edits of the bind-mounted `config/` volume; add a file lock if it ever matters.
 
 ## Speech (TTS + STT)
@@ -45,6 +44,7 @@ uv run telegram-agent-mcp-client --agents   # verify agent config
 - Eleven v4 has no `speed` and no `instructions`: delivery comes from the bracketed audio tags `LLM.tts_adapt` leaves inline, plus `stability`/`similarity_boost`. `apply_audio_tags()` keeps only tags in `_V4_TAGS` and drops the rest — v4 speaks an unrecognised bracketed span aloud, so a permissive heuristic leaks `[00:01]` or markdown labels into the audio.
 - Free-plan ceilings are enforced locally (`ELEVENLABS_TTS_MONTHLY_CHARS`, `ELEVENLABS_STT_MONTHLY_SECONDS`, reset on the calendar month) so a spent quota stops costing latency before the API answers 402/429.
 - Default voice `EXAVITQu4vr4xnSDxMaL` (Sarah) was verified against the public `GET /v1/voices`. Do **not** trust classic ElevenLabs IDs from memory: `JBFqnCBsd6RMkjVDRZzb` is George, not Rachel, and the old `21m00Tcm4TlvDq8ikWAM` defaults are deprecated and silently rerouted.
+- Hosted chat/image models (Gemini included) are served through OpenRouter only: one `OPENROUTER_API_KEY`, no per-vendor SDK or key.
 
 ## Architecture backlog
 
@@ -64,5 +64,4 @@ uv run telegram-agent-mcp-client --agents   # verify agent config
 
 ## Accepted trade-offs
 
-- No pytest suite (lint/typecheck + one manual regression runner only) - manual QA via dev bot.
 - GraphRAG/neo4j memory stack removed deliberately (commit `59acc66`); context persistence relies on SQLite checkpointer + persisted image descriptions.

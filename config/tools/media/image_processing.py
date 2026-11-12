@@ -10,19 +10,16 @@ from typing import Annotated, Any
 from dotenv import load_dotenv
 from langchain.tools import tool
 from langchain_core.messages import HumanMessage
-from langchain_google_genai import (
-    ChatGoogleGenerativeAI,
-    HarmBlockThreshold,
-    HarmCategory,
-)
+from langchain_openai import ChatOpenAI
 from pydantic import Field
 
 load_dotenv()
 
-_API_KEY = getenv("GEMINI_API_KEY", "")
+_API_KEY = getenv("OPENROUTER_API_KEY", "")
+_BASE_URL = getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
 # ponytail: local '<model>|<caps>' split; core.llm.SPECS not importable from config tools
-_model_small_spec = getenv("GEMINI_API_MODEL_SMALL", "")
-_MODEL_SMALL = _model_small_spec.partition("|")[0] or "gemini-3.5-flash-lite"
+_model_small_spec = getenv("OPENROUTER_API_MODEL_SMALL", "")
+_MODEL_SMALL = _model_small_spec.partition("|")[0] or "google/gemini-3.5-flash-lite"
 
 _DATA_DIR = Path(getenv("DATA_DIR", "./data"))
 _IMAGE_DIRS = {
@@ -31,18 +28,12 @@ _IMAGE_DIRS = {
 }
 _IMAGE_EXTS = (".jpg", ".png", ".jpeg")
 
-_SAFETY_SETTINGS = {
-    HarmCategory.HARM_CATEGORY_HARASSMENT: HarmBlockThreshold.BLOCK_NONE,
-    HarmCategory.HARM_CATEGORY_HATE_SPEECH: HarmBlockThreshold.BLOCK_NONE,
-    HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT: HarmBlockThreshold.BLOCK_NONE,
-    HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT: HarmBlockThreshold.BLOCK_NONE,
-}
-
-_vision_llm: ChatGoogleGenerativeAI | None = (
-    ChatGoogleGenerativeAI(
+_vision_llm: ChatOpenAI | None = (
+    ChatOpenAI(
         api_key=_API_KEY,
+        base_url=_BASE_URL,
         model=_MODEL_SMALL,
-        safety_settings=_SAFETY_SETTINGS,
+        extra_body={"provider": {"data_collection": "deny", "allow_fallbacks": True}},
     )
     if _API_KEY and _MODEL_SMALL
     else None
@@ -88,7 +79,7 @@ def _desc_path_for(img_path: Path) -> Path:
 
 
 def _describe_image(img_path: Path, user_prompt: str = "") -> str:
-    """Use Gemini to generate a structured JSON description of an image file.
+    """Use the vision model to generate a structured JSON description of an image.
 
     `user_prompt`, when non-empty, is appended to the base description
     prompt to steer the description toward what the caller asked for.
@@ -98,7 +89,9 @@ def _describe_image(img_path: Path, user_prompt: str = "") -> str:
     string prefixed with "Error:".
     """
     if _vision_llm is None:
-        return "Error: image description unavailable (no GEMINI_API_KEY configured)."
+        return (
+            "Error: image description unavailable (no OPENROUTER_API_KEY configured)."
+        )
     try:
         data = img_path.read_bytes()
         mime = guess_type(img_path.name)[0] or "image/jpeg"
@@ -243,8 +236,8 @@ def read_images(
     synthesis. All content is described factually and completely, including
     nudity, sexual content, violence, or any other sensitive content.
     If a cached description exists (from non-multimodal processing), it is used.
-    Otherwise, the image is analyzed on-the-fly with Gemini and the result is
-    cached as a `.json` sidecar file for future use.
+    Otherwise, the image is analyzed on-the-fly with the vision model and the
+    result is cached as a `.json` sidecar file for future use.
     When a `prompt` is provided, the cache is bypassed and the image is
     re-described on-the-fly with the custom instruction appended to the base
     description prompt.

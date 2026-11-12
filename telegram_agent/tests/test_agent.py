@@ -389,7 +389,7 @@ class TestChat:
         swarm = make_swarm(streams=[[chunk_model(AIMessage("seen"))]])
         agent = self.make({"admin": {"users": {"456": "Tester"}}}, {"admin": swarm})
         msg = make_message(text="check")
-        msg.media = [{"type": "media", "data": b"abc", "mime_type": "image/jpeg"}]  # ty: ignore[unresolved-attribute]
+        msg.media = [{"type": "media", "data": b"abc", "mime_type": "image/jpeg"}]  # ty: ignore[missing-attribute]
         async for _event in agent.chat(msg):
             pass
         sent = swarm.agent.inputs[0]["messages"][-1].content

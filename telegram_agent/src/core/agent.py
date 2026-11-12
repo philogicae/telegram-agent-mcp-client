@@ -97,7 +97,7 @@ def _media_blocks(media: list[dict]) -> list[dict]:
     raw bytes are not JSON-serializable and every chat integration expects
     its own block shape, so encode to base64 here - the single choke point
     before HumanMessage construction. Images use image_url data URLs
-    (spoken by both langchain-openai and langchain-google-genai).
+    (understood by OpenAI-compatible gateways such as OpenRouter).
     """
     blocks: list[dict] = []
     for m in media:
@@ -108,9 +108,8 @@ def _media_blocks(media: list[dict]) -> list[dict]:
             continue
         b64 = b64encode(data).decode()
         # Standard "audio" block: OpenAI's translator turns it into
-        # input_audio, google-genai maps it to inline_data - the raw
-        # input_audio block raised "Unrecognized message part type" on
-        # Gemini main models.
+        # input_audio (the shape OpenRouter forwards upstream) - the raw
+        # input_audio block raised "Unrecognized message part type" upstream.
         if mime.startswith("audio/"):
             blocks.append({"type": "audio", "mime_type": mime, "base64": b64})
         else:
@@ -361,8 +360,9 @@ class Agent:
             messages: list[AnyMessage | RemoveMessage] = []
 
             # ReContext - skip for media-only messages or short conversations
-            # Threshold 200k: Gemini 3.x has 1M context, implicit caching makes
-            # old tokens 75-90% cheaper, so keep history intact as long as possible
+            # Threshold 200k: the main models expose ~1M context and implicit
+            # caching makes old tokens 75-90% cheaper, so keep history intact
+            # as long as possible
             history_msgs = state.values.get("messages", [])
             history_tokens = token_counter(history_msgs)
             is_media_only = content.endswith(("[media]", "[voice message]"))

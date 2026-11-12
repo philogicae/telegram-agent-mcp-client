@@ -66,8 +66,11 @@ class TestRunTelegramBot:
     async def test_wires_managers_and_handlers(self, monkeypatch):
         monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
         monkeypatch.setenv("TRANSMISSION_URL", "http://t")
-        monkeypatch.setenv("GEMINI_API_KEY", "k")
-        monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+        monkeypatch.setattr(
+            bots_mod.LLM,
+            "pick",
+            staticmethod(lambda *caps, **kw: "openrouter"),
+        )
         monkeypatch.setattr(bots_mod, "AgenticTelegramBot", FakeAgenticBot)
         monkeypatch.setattr(bots_mod, "start_relay", lambda instance: None)
         closes: list[Any] = []
@@ -85,8 +88,9 @@ class TestRunTelegramBot:
         monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "prod")
         monkeypatch.setenv("TELEGRAM_BOT_TOKEN_DEV", "dev")
         monkeypatch.delenv("TRANSMISSION_URL", raising=False)
-        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-        monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+        monkeypatch.setattr(
+            bots_mod.LLM, "pick", staticmethod(lambda *caps, **kw: None)
+        )
         monkeypatch.setattr(bots_mod, "AgenticTelegramBot", FakeAgenticBot)
         monkeypatch.setattr(bots_mod, "start_relay", lambda instance: None)
         monkeypatch.setattr(bots_mod, "gather", patched_gather([]))
@@ -98,8 +102,9 @@ class TestRunTelegramBot:
     async def test_relay_app_is_served_too(self, monkeypatch):
         monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
         monkeypatch.delenv("TRANSMISSION_URL", raising=False)
-        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-        monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+        monkeypatch.setattr(
+            bots_mod.LLM, "pick", staticmethod(lambda *caps, **kw: None)
+        )
         monkeypatch.setattr(bots_mod, "AgenticTelegramBot", FakeAgenticBot)
         monkeypatch.setattr(bots_mod, "start_relay", lambda instance: "app")
         serve = AsyncMock()
@@ -110,18 +115,23 @@ class TestRunTelegramBot:
         assert serve.await_count == 0  # coroutine closed by the gather stub
         assert len(closes[0]) == 2  # bot.run + serve(relay)
 
-    async def test_elevenlabs_alone_wires_voice_but_not_image(self, monkeypatch):
+    async def test_stt_without_vision_wires_voice_only(self, monkeypatch):
         monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
         monkeypatch.delenv("TRANSMISSION_URL", raising=False)
-        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-        monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+        monkeypatch.setattr(
+            bots_mod.LLM,
+            "pick",
+            staticmethod(
+                lambda *caps, **kw: "elevenlabs-stt" if caps == ("stt",) else None
+            ),
+        )
         monkeypatch.setattr(bots_mod, "AgenticTelegramBot", FakeAgenticBot)
         monkeypatch.setattr(bots_mod, "start_relay", lambda instance: None)
         monkeypatch.setattr(bots_mod, "gather", patched_gather([]))
 
         await bots_mod.run_telegram_bot()
 
-        # ElevenLabs covers speech-to-text but not vision, so image stays off.
+        # Speech is covered but nothing can see images, so image stays off.
         assert set(FakeAgenticBot.last["handlers"]) == {"chat", "voice"}
 
 

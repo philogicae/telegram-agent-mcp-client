@@ -479,7 +479,7 @@ async def _run_turn(
         main = LLM.pick()
         if can_see(main):
             existing = getattr(msg, "media", [])
-            msg.media = [  # ty: ignore[unresolved-attribute]
+            msg.media = [  # ty: ignore[missing-attribute]
                 *existing,
                 *[
                     {"type": "media", "data": img, "mime_type": "image/jpeg"}
@@ -673,7 +673,7 @@ async def telegram_voice(instance: AgenticBot, msg: Message) -> None:
         media = [{"type": "media", "data": audio, "mime_type": mime}]
         main = LLM.pick()
         if can_listen(main):
-            msg.media = media  # ty: ignore[unresolved-attribute]
+            msg.media = media  # ty: ignore[missing-attribute]
             msg.text = "🎤 [voice message]"
         else:
             transcription = await _transcribe_voice(audio, duration, mime)
@@ -690,7 +690,7 @@ async def telegram_voice(instance: AgenticBot, msg: Message) -> None:
             msg.text = f"🎤 {transcription}" if transcription else "🎤 [voice message]"
         # Replace "I'm listening..." with "I'm thinking..." and set up edit cache
         await instance.bot.edit(reply, instance.bot.waiting, replace=True)
-        instance.bot.edit_cache[reply.id] = {  # ty: ignore[unresolved-attribute]
+        instance.bot.edit_cache[reply.id] = {  # ty: ignore[missing-attribute]
             "current": 0,
             "content": [instance.bot.waiting],
         }
@@ -706,7 +706,7 @@ async def telegram_voice(instance: AgenticBot, msg: Message) -> None:
 
 
 # Media group accumulation: {media_group_id: {"images": [], "msg": Message}}
-_media_groups: dict[str, dict] = {}
+_media_groups: dict[str, dict[str, Any]] = {}
 
 
 @handler
@@ -770,10 +770,11 @@ async def telegram_image(instance: AgenticBot, msg: Message) -> None:
             album_msg.text = caption
             # Replace "I'm analyzing..." with "I'm thinking..." and set up edit cache
             await instance.bot.edit(reply, instance.bot.waiting, replace=True)
-            instance.bot.edit_cache[reply.id] = {  # ty: ignore[unresolved-attribute]
-                "current": 0,
-                "content": [instance.bot.waiting],
-            }
+            if reply is not None:
+                instance.bot.edit_cache[reply.id] = {  # ty: ignore[missing-attribute]
+                    "current": 0,
+                    "content": [instance.bot.waiting],
+                }
             # Queue the turn; pass overwrite so telegram_chat reuses our reply.
             await telegram_chat(instance, album_msg, overwrite=reply)
         else:

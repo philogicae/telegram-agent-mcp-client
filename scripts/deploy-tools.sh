@@ -14,7 +14,7 @@ set -eo pipefail
 	if [ -n "$DOCKER_HOST" ]; then
 		echo "   host: $DOCKER_HOST"
 	fi
-	docker compose -f extended.yaml up -d --build --remove-orphans
+	docker compose -f extended.yaml up -d --build
 
 	echo ""
 	echo "🔍 Running container scripts..."

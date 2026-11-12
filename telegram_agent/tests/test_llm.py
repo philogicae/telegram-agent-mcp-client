@@ -38,8 +38,6 @@ from telegram_agent.src.core.llm import (
 def clean_llm_state(monkeypatch):
     """Deterministic LLM state: no singleton leakage, no real API keys."""
     for var in (
-        "GEMINI_API_KEY",
-        "FIREWORKS_API_KEY",
         "OPENCODE_API_KEY",
         "OPENROUTER_API_KEY",
         "ELEVENLABS_API_KEY",
@@ -270,7 +268,7 @@ class _FakeChatLLM:
 
 
 class TestGetConstructsProviders:
-    def _patch_models(self, monkeypatch, gemini_model: str) -> list[Any]:
+    def _patch_models(self, monkeypatch, openrouter_model: str) -> list[Any]:
         created: list[Any] = []
 
         def factory(name: str):
@@ -282,8 +280,11 @@ class TestGetConstructsProviders:
             return make
 
         monkeypatch.setattr(llm_mod, "ChatOllama", factory("ollama"))
-        monkeypatch.setattr(llm_mod, "ChatGoogleGenerativeAI", factory("gemini"))
-        monkeypatch.setattr(llm_mod, "ChatAnthropic", factory("anthropic"))
+        monkeypatch.setattr(
+            llm_mod,
+            "openrouter_chat",
+            lambda model: factory("openrouter")(model=model),
+        )
         monkeypatch.setattr(llm_mod, "ChatDeepSeek", factory("deepseek"))
         monkeypatch.setattr(
             llm_mod,
@@ -295,9 +296,8 @@ class TestGetConstructsProviders:
             "SPECS",
             {
                 "ollama": ("llama", frozenset()),
-                "gemini": (gemini_model, frozenset()),
-                "gemini-small": ("gemini-small", frozenset()),
-                "fireworks": ("fw", frozenset()),
+                "openrouter": (openrouter_model, frozenset()),
+                "openrouter-small": ("small", frozenset()),
                 "opencode": ("oc", frozenset()),
                 "opencode-alt": ("oc-alt", frozenset()),
                 "openrouter-tts": ("tts", frozenset()),
@@ -307,8 +307,6 @@ class TestGetConstructsProviders:
         )
         for var, value in (
             ("OLLAMA_API_BASE", "http://ollama"),
-            ("GEMINI_API_KEY", "k"),
-            ("FIREWORKS_API_KEY", "k"),
             ("OPENCODE_API_KEY", "k"),
             ("OPENROUTER_API_KEY", "k"),
         ):
@@ -318,43 +316,58 @@ class TestGetConstructsProviders:
         return created
 
     def test_registers_all_configured_providers(self, clean_llm_state, monkeypatch):
-        self._patch_models(monkeypatch, "gemini-3-pro")
+        self._patch_models(monkeypatch, "google/gemini-3.8-flash")
         model = LLM.get()
         assert model is clean_llm_state.llm["opencode"]
         assert set(clean_llm_state.llm) == {
             "ollama",
-            "gemini",
-            "gemini-small",
-            "fireworks",
+            "openrouter",
+            "openrouter-small",
             "opencode",
             "opencode-alt",
         }
         assert clean_llm_state.extra["openrouter-tts"] == "speech"
-        # Gemini 3 models use a thinking level instead of a token budget.
-        gemini = clean_llm_state.llm["gemini"]
-        assert gemini.kwargs["thinking_level"] == "low"
-        assert "thinking_budget" not in gemini.kwargs
-
-    def test_gemini_pre3_uses_thinking_budget(self, clean_llm_state, monkeypatch):
-        self._patch_models(monkeypatch, "gemini-2.5-pro")
-        LLM.get()
-        assert clean_llm_state.llm["gemini"].kwargs["thinking_budget"] == 512
+        assert (
+            clean_llm_state.llm["openrouter"].kwargs["model"]
+            == "google/gemini-3.8-flash"
+        )
+        assert clean_llm_state.llm["openrouter-small"].kwargs["model"] == "small"
 
     def test_elevenlabs_registers_both_speech_markers(
         self, clean_llm_state, monkeypatch
     ):
-        self._patch_models(monkeypatch, "gemini-3-pro")
+        self._patch_models(monkeypatch, "google/gemini-3.8-flash")
         monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
         LLM.get()
         assert clean_llm_state.extra["elevenlabs-tts"] is True
         assert clean_llm_state.extra["elevenlabs-stt"] is True
 
     def test_elevenlabs_absent_without_a_key(self, clean_llm_state, monkeypatch):
-        self._patch_models(monkeypatch, "gemini-3-pro")
+        self._patch_models(monkeypatch, "google/gemini-3.8-flash")
         monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
         LLM.get()
         assert "elevenlabs-tts" not in clean_llm_state.extra
         assert "elevenlabs-stt" not in clean_llm_state.extra
+
+
+class TestOpenRouterChat:
+    def test_builds_openai_compatible_client(self, monkeypatch):
+        captured: dict[str, Any] = {}
+
+        def factory(**kwargs: Any) -> SimpleNamespace:
+            captured.update(kwargs)
+            return SimpleNamespace(**kwargs)
+
+        monkeypatch.setattr(llm_mod, "ChatOpenAI", factory)
+        monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+        model = llm_mod.openrouter_chat("google/gemini-3.8-flash")
+
+        assert model.model == "google/gemini-3.8-flash"
+        assert captured["base_url"].startswith("https://openrouter.ai/api/v1")
+        assert captured["api_key"] == "or-key"
+        assert captured["extra_body"]["provider"]["data_collection"] == "deny"
+        assert captured["extra_body"]["reasoning"]["effort"] == "low"
+        assert captured["default_headers"]["X-Title"]
 
 
 class TestTtsAdapt:

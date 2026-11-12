@@ -294,9 +294,9 @@ def _cache_introspection(tool: BaseTool) -> BaseTool:
 
 
 # JSON-Schema meta keys carry no validation semantics, but MCP inputSchemas
-# are forwarded verbatim to providers and Gemini rejects them one warning per
-# key ("Key '$schema' is not supported in schema, ignoring"). Strip them at
-# load time. $defs/$ref are kept: providers dereference those themselves.
+# are forwarded verbatim to providers and upstream schema validators reject
+# them one warning per key. Strip them at load time; $defs/$ref stay, since
+# providers dereference those themselves.
 _SCHEMA_META_KEYS = frozenset({"$schema", "$id", "$comment"})
 
 

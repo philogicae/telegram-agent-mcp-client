@@ -12,15 +12,10 @@ import httpx
 from dotenv import load_dotenv
 from langchain.chat_models import BaseChatModel
 from langchain.messages import AIMessage, HumanMessage
-from langchain_anthropic import ChatAnthropic
 from langchain_core.outputs import ChatResult
 from langchain_deepseek import ChatDeepSeek
-from langchain_google_genai import (
-    ChatGoogleGenerativeAI,
-    HarmBlockThreshold,
-    HarmCategory,
-)
 from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
 from openai import AsyncOpenAI
 
 from ..utils import Singleton, extract_response, parse_tool_call_markup
@@ -52,6 +47,37 @@ _OPENCODE_HTTP_CLIENT = httpx.Client(
 _OPENCODE_HTTP_ASYNC_CLIENT = httpx.AsyncClient(
     event_hooks={"request": [_aset_opencode_session_header]}
 )
+
+OPENROUTER_BASE_URL = getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+
+
+def openrouter_headers() -> dict[str, str]:
+    return {
+        "HTTP-Referer": getenv(
+            "OPENROUTER_APP_URL",
+            "https://github.com/philogicae/telegram-agent-mcp-client",
+        ),
+        "X-Title": getenv("OPENROUTER_APP_TITLE", "Telegram Agent MCP Client"),
+    }
+
+
+def _openrouter_extra_body() -> dict[str, Any]:
+    """Provider routing: no training-on-data endpoints, fallbacks, low reasoning."""
+    return {
+        "provider": {"data_collection": "deny", "allow_fallbacks": True},
+        "reasoning": {"effort": "low"},
+    }
+
+
+def openrouter_chat(model: str) -> ChatOpenAI:
+    return ChatOpenAI(
+        base_url=OPENROUTER_BASE_URL,
+        api_key=getenv("OPENROUTER_API_KEY"),
+        model=model,
+        disable_streaming="tool_calling",
+        default_headers=openrouter_headers(),
+        extra_body=_openrouter_extra_body(),
+    )
 
 
 def _repair_tool_call_markup(message: Any) -> Any:
@@ -122,8 +148,10 @@ def _order(key: str, default: str) -> list[str]:
     return [p.strip() for p in getenv(key, default).split(",") if p.strip()]
 
 
-LLM_ORDER = _order("LLM_ORDER", "opencode,opencode-alt,gemini,gemini-small")
-LLM_ORDER_FAST = _order("LLM_ORDER_FAST", "opencode,opencode-alt,gemini-small,gemini")
+LLM_ORDER = _order("LLM_ORDER", "opencode,opencode-alt,openrouter,openrouter-small")
+LLM_ORDER_FAST = _order(
+    "LLM_ORDER_FAST", "opencode,opencode-alt,openrouter-small,openrouter"
+)
 
 
 # ponytail: static capability table parsed from env at import; no runtime probing
@@ -137,9 +165,8 @@ def _split(spec: str | None) -> tuple[str, frozenset[str]]:
 
 _MODEL_ENVS: dict[str, str] = {
     "OLLAMA_API_MODEL": "ollama",
-    "GEMINI_API_MODEL": "gemini",
-    "GEMINI_API_MODEL_SMALL": "gemini-small",
-    "FIREWORKS_API_MODEL": "fireworks",
+    "OPENROUTER_API_MODEL": "openrouter",
+    "OPENROUTER_API_MODEL_SMALL": "openrouter-small",
     "OPENCODE_API_MODEL": "opencode",
     "OPENCODE_API_MODEL_ALT": "opencode-alt",
     "OPENROUTER_TTS_MODEL": "openrouter-tts",
@@ -319,59 +346,20 @@ class LLM(Singleton):
                     disable_streaming="tool_calling",
                     num_gpu=0,  # CPU Only
                     num_thread=1,
-                    temperature=0.5,
                     top_p=0.95,
                     top_k=20,
                     # num_ctx=5000,  # 2048-4096-8192
                     # num_predict=512,  # 512-1024-2048-4096 / -2
                 )
 
-            # Google Gemini
-            api_key_gemini: Any = getenv("GEMINI_API_KEY")
-            model_gemini = SPECS["gemini"][0]
-            model_gemini_small = SPECS["gemini-small"][0]
-            if api_key_gemini and model_gemini:
-                common: dict[str, Any] = {
-                    "disable_streaming": "tool_calling",
-                    "safety_settings": {
-                        HarmCategory.HARM_CATEGORY_HARASSMENT: HarmBlockThreshold.BLOCK_NONE,
-                        HarmCategory.HARM_CATEGORY_HATE_SPEECH: HarmBlockThreshold.BLOCK_NONE,
-                        HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT: HarmBlockThreshold.BLOCK_NONE,
-                        HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT: HarmBlockThreshold.BLOCK_NONE,
-                    },
-                }
-                specifics: dict[str, Any] = (
-                    {
-                        "temperature": 0.7,
-                        "thinking_budget": 512,
-                    }
-                    if "3" not in model_gemini
-                    else {"temperature": 1, "thinking_level": "low"}
-                )
-                obj.llm["gemini"] = ChatGoogleGenerativeAI(
-                    api_key=api_key_gemini,
-                    model=model_gemini,
-                    **common,
-                    **specifics,
-                )
-                obj.llm["gemini-small"] = ChatGoogleGenerativeAI(
-                    api_key=api_key_gemini,
-                    model=model_gemini_small,
-                    **common,
-                    **specifics,
-                )
-
-            # Fire Pass
-            api_key_fireworks: Any = getenv("FIREWORKS_API_KEY")
-            model_fireworks = SPECS["fireworks"][0]
-            if api_key_fireworks and model_fireworks:
-                obj.llm["fireworks"] = ChatAnthropic(
-                    base_url="https://api.fireworks.ai/inference",
-                    api_key=api_key_fireworks,
-                    model_name=model_fireworks,
-                    thinking={"type": "enabled", "budget_tokens": 1024},
-                    disable_streaming="tool_calling",
-                )
+            # OpenRouter
+            api_key_openrouter: Any = getenv("OPENROUTER_API_KEY")
+            model_openrouter = SPECS["openrouter"][0]
+            model_openrouter_small = SPECS["openrouter-small"][0]
+            if api_key_openrouter and model_openrouter:
+                obj.llm["openrouter"] = openrouter_chat(model_openrouter)
+            if api_key_openrouter and model_openrouter_small:
+                obj.llm["openrouter-small"] = openrouter_chat(model_openrouter_small)
 
             # Opencode
             api_key_opencode: Any = getenv("OPENCODE_API_KEY")
@@ -404,8 +392,9 @@ class LLM(Singleton):
             openrouter_api_key: Any = getenv("OPENROUTER_API_KEY")
             if openrouter_api_key:
                 obj.extra["openrouter-tts"] = AsyncOpenAI(
-                    base_url="https://openrouter.ai/api/v1",
+                    base_url=OPENROUTER_BASE_URL,
                     api_key=openrouter_api_key,
+                    default_headers=openrouter_headers(),
                 ).audio.speech
 
             # ElevenLabs serves both speech directions. The value is a marker,

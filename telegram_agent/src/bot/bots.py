@@ -6,6 +6,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 
+from ..core.llm import LLM
 from .abstract import AgenticBot
 from .handlers import telegram_chat, telegram_image, telegram_voice
 from .instances import TelegramBot
@@ -50,12 +51,10 @@ async def run_telegram_bot(dev: bool = False, persist: bool = False) -> None:
     }
     if getenv("TRANSMISSION_URL"):
         managers["download_torrent"] = DownloadManager
-    if getenv("GEMINI_API_KEY") or getenv("ELEVENLABS_API_KEY"):
-        # Voice needs speech-to-text: Gemini as a chat model, ElevenLabs as a
-        # dedicated endpoint.
+    if LLM.pick("stt"):
         handlers["voice"] = telegram_voice
-    if getenv("GEMINI_API_KEY"):
-        handlers["image"] = telegram_image  # vision: Gemini only
+    if LLM.pick("vision"):
+        handlers["image"] = telegram_image
 
     with AgenticTelegramBot(telegram_id, dev, managers, persist) as bot:
         relay = start_relay(bot)
