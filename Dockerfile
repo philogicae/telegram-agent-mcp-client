@@ -10,9 +10,7 @@ WORKDIR /app
 RUN apt-get update && \
     apt-get install -y --no-install-recommends nodejs npm tzdata ffmpeg && \
     apt-get clean && \
-    rm -rf /var/lib/apt/lists/* && \
-    groupadd --gid 1000 app && \
-    useradd --uid 1000 --gid app --home-dir /app --shell /usr/sbin/nologin app
+    rm -rf /var/lib/apt/lists/*
 
 FROM runner AS builder
 COPY pyproject.toml uv.lock README.md /app/
@@ -23,12 +21,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev
 
 FROM runner
-COPY --from=builder --chown=app:app /app /app
+COPY --from=builder /app /app
 ENV PATH="/app/.venv/bin:$PATH"
 RUN npx -y patchright@latest install --with-deps chromium && \
     npx -y patchright@latest install --with-deps chrome && \
     npm install -g @playwright/cli@latest && \
-    rm -rf /app/.npm && \
-    chown -R app:app /app/.playwright && \
-    chown app:app /app
-USER app
+    rm -rf /app/.npm

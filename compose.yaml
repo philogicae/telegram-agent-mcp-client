@@ -39,7 +39,6 @@ services:
     restart: unless-stopped
     command: telegram-agent-mcp-client --telegram --persist
     init: true
-    user: "${PUID:-1000}:${PGID:-1000}"
     env_file:
       - ${AGENT_ENV_FILE:-.env}
     environment:
