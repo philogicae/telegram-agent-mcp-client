@@ -1,6 +1,6 @@
 [project]
 name = "telegram-agent-mcp-client"
-version = "2.7.0"
+version = "2.8.0"
 description = "Telegram Agent MCP Client"
 authors = [{ name = "philogicae" }]
 requires-python = ">=3.14,<4.0"
@@ -63,6 +63,7 @@ filterwarnings = [
     # the deliberate use of the beta `langchain.mcp` namespace. It is a
     # DeprecationWarning subclass, so it only surfaces under pytest's filters.
     "ignore:`langchain.mcp` is in beta:langchain_core._api.LangChainBetaWarning",
+    "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:langsmith._internal._beta_decorator",
 ]
 
 [tool.coverage.run]

@@ -1,11 +1,56 @@
 #!/bin/bash
 set -eo pipefail
 
+ensure_docker_credentials() {
+	local config_file missing_helpers fallback
+	config_file="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+	[ -f "$config_file" ] || return 0
+	command -v python3 >/dev/null 2>&1 || return 0
+
+	missing_helpers="$(
+		python3 - "$config_file" <<'PY'
+import json
+import shutil
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        config = json.load(handle)
+except (OSError, ValueError):
+    raise SystemExit(0)
+
+if not isinstance(config, dict):
+    raise SystemExit(0)
+
+helpers = set()
+store = config.get("credsStore")
+if isinstance(store, str) and store:
+    helpers.add(store)
+cred_helpers = config.get("credHelpers") or {}
+if isinstance(cred_helpers, dict):
+    helpers.update(value for value in cred_helpers.values() if isinstance(value, str))
+for helper in sorted(helpers):
+    if not shutil.which(f"docker-credential-{helper}"):
+        print(helper)
+PY
+	)"
+	[ -n "$missing_helpers" ] || return 0
+
+	echo "⚠ Missing Docker credential helper(s): ${missing_helpers//$'\n'/, }"
+	echo "⚠ Using a temporary anonymous Docker config for public image pulls."
+	fallback="$(mktemp -d "${TMPDIR:-/tmp}/docker-config.XXXXXX")"
+	printf '{}\n' >"$fallback/config.json"
+	DOCKER_CONFIG_FALLBACK="$fallback"
+	trap 'rm -rf "$DOCKER_CONFIG_FALLBACK"' EXIT
+	export DOCKER_CONFIG="$fallback"
+}
+
 # Deploy tools with automatic script execution
 
 # Run in subshell to contain environment variables
 (
 	SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+	# shellcheck source=scripts/load-env.sh
 	source "$SCRIPT_DIR/load-env.sh"
 	load_env ".env"
 
@@ -14,6 +59,7 @@ set -eo pipefail
 	if [ -n "$DOCKER_HOST" ]; then
 		echo "   host: $DOCKER_HOST"
 	fi
+	ensure_docker_credentials
 	docker compose -f extended.yaml up -d --build
 
 	echo ""
