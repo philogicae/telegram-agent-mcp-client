@@ -41,7 +41,6 @@ def clean_llm_state(monkeypatch):
         "OPENCODE_API_KEY",
         "OPENROUTER_API_KEY",
         "ELEVENLABS_API_KEY",
-        "OLLAMA_API_BASE",
         "LLM_JAIL_STRIKES",
         "LLM_JAIL_HOURS",
         "LLM_DEAD_COOLDOWN",
@@ -279,7 +278,6 @@ class TestGetConstructsProviders:
 
             return make
 
-        monkeypatch.setattr(llm_mod, "ChatOllama", factory("ollama"))
         monkeypatch.setattr(
             llm_mod,
             "openrouter_chat",
@@ -295,7 +293,6 @@ class TestGetConstructsProviders:
             llm_mod,
             "SPECS",
             {
-                "ollama": ("llama", frozenset()),
                 "openrouter": (openrouter_model, frozenset()),
                 "openrouter-small": ("small", frozenset()),
                 "opencode": ("oc", frozenset()),
@@ -306,7 +303,6 @@ class TestGetConstructsProviders:
             },
         )
         for var, value in (
-            ("OLLAMA_API_BASE", "http://ollama"),
             ("OPENCODE_API_KEY", "k"),
             ("OPENROUTER_API_KEY", "k"),
         ):
@@ -320,7 +316,6 @@ class TestGetConstructsProviders:
         model = LLM.get()
         assert model is clean_llm_state.llm["opencode"]
         assert set(clean_llm_state.llm) == {
-            "ollama",
             "openrouter",
             "openrouter-small",
             "opencode",
@@ -524,7 +519,7 @@ class TestRepairToolCallMarkup:
             content=_LEAK,
             id="m2",
             additional_kwargs={"reasoning_content": "mark tasks done"},
-            response_metadata={"finish_reason": "stop", "model_name": "glm-5.3-flash"},
+            response_metadata={"finish_reason": "stop", "model_name": "glm-5.3"},
             usage_metadata={
                 "input_tokens": 10,
                 "output_tokens": 20,
@@ -564,7 +559,7 @@ class TestRepairToolCallMarkup:
 
 class TestOpenCodeChatModel:
     def _model(self) -> OpenCodeChatModel:
-        return OpenCodeChatModel(model="glm-5.3-flash", api_key="test-key")
+        return OpenCodeChatModel(model="glm-5.3", api_key="test-key")
 
     def _patch_super(self, monkeypatch, message: AIMessage, async_: bool = False):
         from langchain_core.outputs import ChatGeneration, ChatResult
@@ -602,7 +597,7 @@ class TestOpenCodeChatModel:
             {
                 **llm_mod.SPECS,
                 "opencode": ("deepseek-v4-flash", frozenset({"text"})),
-                "opencode-alt": ("glm-5.3-flash", frozenset({"text"})),
+                "opencode-alt": ("glm-5.3", frozenset({"text"})),
             },
         )
         assert isinstance(LLM.get("opencode"), OpenCodeChatModel)

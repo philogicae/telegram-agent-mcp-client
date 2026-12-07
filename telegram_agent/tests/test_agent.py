@@ -4,6 +4,7 @@ from json import dumps
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from rich.console import Console
@@ -119,13 +120,9 @@ class TestLastError:
         msg = ToolMessage("boom", name="a", tool_call_id="1", status="error")
         assert _last_error([msg]) == "boom"
 
-    def test_plain_tool_output_ignored(self):
-        assert (
-            _last_error([ToolMessage("all good", name="a", tool_call_id="1")]) is None
-        )
-
-    def test_empty_tool_output_ignored(self):
-        assert _last_error([ToolMessage("", name="a", tool_call_id="1")]) is None
+    @pytest.mark.parametrize("content", ["all good", ""])
+    def test_non_error_tool_output_ignored(self, content):
+        assert _last_error([ToolMessage(content, name="a", tool_call_id="1")]) is None
 
     def test_no_tool_messages(self):
         assert _last_error([]) is None
@@ -655,6 +652,7 @@ class TestRunAgentCli:
     class FakeInstance:
         def __init__(self, events: list[Any]) -> None:
             self.events = events
+            self.chat_calls = 0
 
         def __enter__(self) -> TestRunAgentCli.FakeInstance:
             return self
@@ -663,13 +661,25 @@ class TestRunAgentCli:
             return False
 
         async def chat(self, content: Any):
+            self.chat_calls += 1
             for event in self.events:
                 yield event
 
+    @staticmethod
+    def _feed_input(monkeypatch, values: list[str], prompts: list[str]) -> None:
+        """Feed `values` to input(), recording every prompt shown to the user."""
+        stream = iter(values)
+
+        def fake_input(prompt: str = "") -> str:
+            prompts.append(prompt)
+            return next(stream)
+
+        monkeypatch.setattr("builtins.input", fake_input)
+
     async def test_cli_loop_breaks_on_empty_input(self, monkeypatch):
         instance = self.FakeInstance([("A", "hello", True, {})])
-        inputs = iter(["hi", ""])
-        monkeypatch.setattr("builtins.input", lambda *_: next(inputs))
+        prompts: list[str] = []
+        self._feed_input(monkeypatch, ["hi", ""], prompts)
 
         async def fake_init(**kwargs: Any) -> Any:
             return instance
@@ -677,12 +687,15 @@ class TestRunAgentCli:
         monkeypatch.setattr(Agent, "init", staticmethod(fake_init))
         await agent_mod.run_agent(dev=False)
 
+        assert prompts == ["> ", "> "]
+        assert instance.chat_calls == 1
+
     async def test_dev_mode_waits_between_steps(self, monkeypatch):
         instance = self.FakeInstance(
             [("A", "step", False, {}), ("A", "final", True, {})]
         )
-        inputs = iter(["go", "enter", ""])
-        monkeypatch.setattr("builtins.input", lambda *_: next(inputs))
+        prompts: list[str] = []
+        self._feed_input(monkeypatch, ["go", "enter", ""], prompts)
 
         async def fake_init(**kwargs: Any) -> Any:
             return instance
@@ -690,17 +703,26 @@ class TestRunAgentCli:
         monkeypatch.setattr(Agent, "init", staticmethod(fake_init))
         await agent_mod.run_agent(dev=True)
 
+        # The middle prompt proves the dev pause happens inside the same chat
+        # stream: without it, "enter" would start a second chat call.
+        assert prompts == ["> ", "Press enter to continue...", "> "]
+        assert instance.chat_calls == 1
+
     async def test_keyboard_interrupt_breaks_the_loop(self, monkeypatch):
+        instance = self.FakeInstance([])
+
         def raise_interrupt(*args: Any) -> str:
             raise KeyboardInterrupt
 
         monkeypatch.setattr("builtins.input", raise_interrupt)
 
         async def fake_init(**kwargs: Any) -> Any:
-            return self.FakeInstance([])
+            return instance
 
         monkeypatch.setattr(Agent, "init", staticmethod(fake_init))
         await agent_mod.run_agent()
+
+        assert instance.chat_calls == 0
 
 
 async def _none_state() -> Any:

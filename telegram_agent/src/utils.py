@@ -62,15 +62,6 @@ def parse_tool_call_markup(text: str) -> tuple[str, list[dict[str, Any]]]:
     return prose, calls
 
 
-def is_tool_call_markup_only(text: str) -> bool:
-    """Whether a message text is nothing but tool-call markup spans.
-
-    Blank lines around and between spans are ignored; any real prose means
-    the text is an answer that happens to contain markup, not markup-only.
-    """
-    return bool(text) and not parse_tool_call_markup(text)[0]
-
-
 class Singleton:
     """Singleton base class using thread-safe initialization."""
 

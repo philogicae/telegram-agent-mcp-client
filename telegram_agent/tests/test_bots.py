@@ -53,15 +53,14 @@ def patched_gather(calls: list[Any]):
 
 
 class TestRunTelegramBot:
-    async def test_prod_token_required(self, monkeypatch):
-        monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
-        with pytest.raises(ValueError, match="TELEGRAM_BOT_TOKEN"):
-            await bots_mod.run_telegram_bot()
-
-    async def test_dev_token_required(self, monkeypatch):
-        monkeypatch.delenv("TELEGRAM_BOT_TOKEN_DEV", raising=False)
-        with pytest.raises(ValueError, match="TELEGRAM_BOT_TOKEN_DEV"):
-            await bots_mod.run_telegram_bot(dev=True)
+    @pytest.mark.parametrize(
+        ("env_var", "dev"),
+        [("TELEGRAM_BOT_TOKEN", False), ("TELEGRAM_BOT_TOKEN_DEV", True)],
+    )
+    async def test_token_required(self, monkeypatch, env_var, dev):
+        monkeypatch.delenv(env_var, raising=False)
+        with pytest.raises(ValueError, match=env_var):
+            await bots_mod.run_telegram_bot(dev=dev)
 
     async def test_wires_managers_and_handlers(self, monkeypatch):
         monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")

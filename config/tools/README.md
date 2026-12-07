@@ -4,12 +4,10 @@ This directory contains the tool definitions for the Telegram Agent MCP Client. 
 
 ## 📂 Structure
 
-Tools are organized by category folders (e.g., `acp`, `home`, `media`, `utils`, `web`). The system recursively scans `config/tools/` for configuration files.
+Tools are organized by category folders (e.g., `home`, `media`, `web`). The system recursively scans `config/tools/` for configuration files.
 
 ```text
 config/tools/
-├── acp/
-│   └── opencode.py              # Native Python tool (OpenCode dev sessions)
 ├── home/
 │   ├── gree_ac.py               # Native Python tool (GREE AC control)
 │   └── kaneo.json               # MCP Server config
@@ -36,7 +34,7 @@ Native tools are Python files that define functions or classes decorated with `@
 4. Add a docstring (this becomes the tool description for the LLM).
 5. Type-hint inputs and outputs.
 
-**Example (`config/tools/utils/my_tool.py`):**
+**Example (`config/tools/home/my_tool.py`):**
 
 ```python
 from langchain.tools import tool

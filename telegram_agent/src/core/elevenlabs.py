@@ -140,12 +140,6 @@ _stt_budget = _Budget(
 )
 
 
-def _reset_budgets() -> None:
-    """Forget local usage; the month rollover handles this in production."""
-    for budget in (_tts_budget, _stt_budget):
-        budget.month, budget.used = "", 0.0
-
-
 def configured() -> bool:
     """True when an ElevenLabs API key is available."""
     return bool(getenv("ELEVENLABS_API_KEY"))

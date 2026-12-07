@@ -6,7 +6,6 @@ from telegram_agent.src.utils import (
     Singleton,
     Timer,
     extract_response,
-    is_tool_call_markup_only,
     parse_tool_call_markup,
 )
 
@@ -154,12 +153,3 @@ class TestParseToolCallMarkup:
     def test_empty_and_none(self):
         assert parse_tool_call_markup("") == ("", [])
         assert parse_tool_call_markup("plain text") == ("plain text", [])
-
-
-class TestIsToolCallMarkupOnly:
-    def test_flags_spans_but_not_prose(self):
-        assert is_tool_call_markup_only(_LEAK)
-        assert is_tool_call_markup_only(_LEAK + "\n\n")  # blank edges ignored
-        assert not is_tool_call_markup_only("Working on it.\n\n" + _LEAK)
-        assert not is_tool_call_markup_only("")
-        assert not is_tool_call_markup_only("The <tool_call> syntax is XML-like.")

@@ -195,6 +195,7 @@ class TestRegistry:
 
     def test_flush_stats_no_registry_is_noop(self, stats_dir):
         flush_stats()
+        assert not (stats_dir / "users.json").exists()
 
     def test_flush_stats_persists(self, stats_dir):
         register_interaction(make_msg())

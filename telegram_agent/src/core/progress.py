@@ -14,9 +14,9 @@ _tracker: ContextVar = ContextVar("progress_tracker", default=None)
 
 
 def default_max_lines() -> int:
-    """Panel size from OPENCODE_SERVER_PROGRESS_LINES, tolerant of bad values."""
+    """Panel size from PROGRESS_PANEL_LINES, tolerant of bad values."""
     try:
-        return int(getenv("OPENCODE_SERVER_PROGRESS_LINES", "6"))
+        return int(getenv("PROGRESS_PANEL_LINES", "6"))
     except ValueError:
         return 6
 

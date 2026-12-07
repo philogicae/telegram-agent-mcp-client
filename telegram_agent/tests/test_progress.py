@@ -25,15 +25,15 @@ from telegram_agent.src.core.progress import (
 
 class TestDefaultMaxLines:
     def test_default(self, monkeypatch):
-        monkeypatch.delenv("OPENCODE_SERVER_PROGRESS_LINES", raising=False)
+        monkeypatch.delenv("PROGRESS_PANEL_LINES", raising=False)
         assert default_max_lines() == 6
 
     def test_custom(self, monkeypatch):
-        monkeypatch.setenv("OPENCODE_SERVER_PROGRESS_LINES", "12")
+        monkeypatch.setenv("PROGRESS_PANEL_LINES", "12")
         assert default_max_lines() == 12
 
     def test_invalid_falls_back(self, monkeypatch):
-        monkeypatch.setenv("OPENCODE_SERVER_PROGRESS_LINES", "many")
+        monkeypatch.setenv("PROGRESS_PANEL_LINES", "many")
         assert default_max_lines() == 6
 
 
@@ -58,7 +58,10 @@ class TestSinkContext:
         assert not has_progress_sink()
 
     async def test_sink_failures_are_swallowed(self):
-        async def broken(_line: str) -> None:
+        seen: list[str] = []
+
+        async def broken(line: str) -> None:
+            seen.append(line)
             raise RuntimeError("boom")
 
         token = set_progress_sink(broken)
@@ -66,6 +69,7 @@ class TestSinkContext:
             await emit_progress("hello")  # must not raise
         finally:
             reset_progress_sink(token)
+        assert seen == ["hello"]
 
 
 class TestTurnTracker:
@@ -208,5 +212,5 @@ class TestCancel:
 
 @pytest.mark.parametrize("value", ["-1", "0"])
 def test_default_max_lines_zero_and_negative(monkeypatch, value):
-    monkeypatch.setenv("OPENCODE_SERVER_PROGRESS_LINES", value)
+    monkeypatch.setenv("PROGRESS_PANEL_LINES", value)
     assert default_max_lines() == int(value)

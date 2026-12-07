@@ -1,6 +1,6 @@
 [project]
 name = "telegram-agent-mcp-client"
-version = "2.8.0"
+version = "2.9.0"
 description = "Telegram Agent MCP Client"
 authors = [{ name = "philogicae" }]
 requires-python = ">=3.14,<4.0"
@@ -12,9 +12,8 @@ dependencies = [
     "aiohttp",
     "aiosqlite",
     "httpx",
-    "langchain[mcp,openai,ollama,deepseek]>=1.4.0",
+    "langchain[mcp,openai,deepseek]>=1.4.0",
     "langchain-core",
-    "mcp>=2.0.0,<3.0.0",
     "langgraph",
     "langgraph-checkpoint-sqlite",
     "langgraph-swarm",
@@ -63,6 +62,8 @@ filterwarnings = [
     # the deliberate use of the beta `langchain.mcp` namespace. It is a
     # DeprecationWarning subclass, so it only surfaces under pytest's filters.
     "ignore:`langchain.mcp` is in beta:langchain_core._api.LangChainBetaWarning",
+    # langsmith is a hard dependency of langchain-core (tracing stays disabled);
+    # it still calls the deprecated asyncio.iscoroutinefunction at import.
     "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:langsmith._internal._beta_decorator",
 ]
 

@@ -520,8 +520,8 @@ async def _run_turn(
         overwrite = await init(msg)
     reply = overwrite
     prev = ""
-    # Long-running tools (e.g. opencode sessions) stream a live progress panel
-    # that is rendered in the model-text slot below the tool logs.
+    # Long-running tools stream a live progress panel that is rendered in the
+    # model-text slot below the tool logs.
     # One turn-scoped panel hosting a per-session sub-tracker: consecutive
     # calls on the same session append to the same section instead of each
     # starting a fresh panel that wipes the previous logs, and concurrent

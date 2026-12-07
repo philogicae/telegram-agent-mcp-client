@@ -51,9 +51,6 @@ class Logger(ABC):
     def info(self, log: str) -> None:
         self.logger.info(log)
 
-    def warn(self, log: str) -> None:
-        self.logger.warning(log)
-
     def warning(self, log: str) -> None:
         self.logger.warning(log)
 

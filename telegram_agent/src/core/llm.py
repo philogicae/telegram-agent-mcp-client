@@ -14,7 +14,6 @@ from langchain.chat_models import BaseChatModel
 from langchain.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatResult
 from langchain_deepseek import ChatDeepSeek
-from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 from openai import AsyncOpenAI
 
@@ -164,7 +163,6 @@ def _split(spec: str | None) -> tuple[str, frozenset[str]]:
 
 
 _MODEL_ENVS: dict[str, str] = {
-    "OLLAMA_API_MODEL": "ollama",
     "OPENROUTER_API_MODEL": "openrouter",
     "OPENROUTER_API_MODEL_SMALL": "openrouter-small",
     "OPENCODE_API_MODEL": "opencode",
@@ -336,22 +334,6 @@ class LLM(Singleton):
         """Get the LLM for the specified provider (default: head of LLM_ORDER)."""
         obj = LLM()
         if not obj.llm:
-            # Ollama
-            base_url_ollama = getenv("OLLAMA_API_BASE")
-            model_ollama = SPECS["ollama"][0]
-            if base_url_ollama and model_ollama:
-                obj.llm["ollama"] = ChatOllama(  # Local
-                    base_url=base_url_ollama,
-                    model=model_ollama,
-                    disable_streaming="tool_calling",
-                    num_gpu=0,  # CPU Only
-                    num_thread=1,
-                    top_p=0.95,
-                    top_k=20,
-                    # num_ctx=5000,  # 2048-4096-8192
-                    # num_predict=512,  # 512-1024-2048-4096 / -2
-                )
-
             # OpenRouter
             api_key_openrouter: Any = getenv("OPENROUTER_API_KEY")
             model_openrouter = SPECS["openrouter"][0]

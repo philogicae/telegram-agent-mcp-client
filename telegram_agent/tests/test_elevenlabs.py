@@ -46,7 +46,6 @@ class FakeClient:
 
 def install(monkeypatch: pytest.MonkeyPatch, client: FakeClient) -> None:
     monkeypatch.setenv("ELEVENLABS_API_KEY", "test-key")
-    monkeypatch.setattr(el, "_reset_budgets", el._reset_budgets)
     monkeypatch.setattr(
         el.httpx, "AsyncClient", lambda **_kwargs: client, raising=False
     )
@@ -72,9 +71,9 @@ def _isolated(monkeypatch: pytest.MonkeyPatch):
         "ELEVENLABS_STT_MONTHLY_SECONDS",
     ):
         monkeypatch.delenv(var, raising=False)
-    el._reset_budgets()
-    yield
-    el._reset_budgets()
+    for budget in (el._tts_budget, el._stt_budget):
+        monkeypatch.setattr(budget, "month", "")
+        monkeypatch.setattr(budget, "used", 0.0)
 
 
 class TestConfiguration:

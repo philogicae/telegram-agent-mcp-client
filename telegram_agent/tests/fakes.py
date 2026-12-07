@@ -39,9 +39,6 @@ class FakeLogger:
     def info(self, log: str) -> None:
         self.events.append(("info", str(log)))
 
-    def warn(self, log: str) -> None:
-        self.events.append(("warn", str(log)))
-
     def warning(self, log: str) -> None:
         self.events.append(("warn", str(log)))
 
