@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3.14%2B-blue)](https://www.python.org/downloads/)
 [![Actions status](https://github.com/philogicae/telegram-agent-mcp-client/actions/workflows/ci-cd.yml/badge.svg?cache-control=no-cache)](https://github.com/philogicae/telegram-agent-mcp-client/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/philogicae/telegram-agent-mcp-client)
+[![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-6E56CF)](https://deepwiki.com/philogicae/telegram-agent-mcp-client)
 
 A multi-agent Telegram bot built on [LangGraph Swarm](https://github.com/langchain-ai/langgraph-swarm). A friendly coordinator routes user requests to specialized agents - Search, Image Manager, Media, Planning Manager (Kaneo), Home Assistant, and more - declared in `config/agent_config.json` and backed by tools loaded from **MCP servers** and **native Python tools**. Handles multimodal input (text, voice, images) and TTS voice replies.
 
