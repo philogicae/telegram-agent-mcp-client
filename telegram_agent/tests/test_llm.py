@@ -6,7 +6,9 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_deepseek import ChatDeepSeek
 
 from telegram_agent.src.core import elevenlabs
@@ -586,6 +588,61 @@ class TestOpenCodeChatModel:
         self._patch_super(monkeypatch, _leak_message(id="m7"))
         result = self._model()._generate([])
         assert len(result.generations[0].message.tool_calls) == 2
+
+    async def test_agenerate_retries_overload_on_same_model(self, monkeypatch):
+        result = ChatResult(
+            generations=[ChatGeneration(message=AIMessage(content="ok", id="m8"))]
+        )
+        calls = 0
+
+        async def fake(*args: Any, **kwargs: Any):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise ModelRateLimitError("inference service is overloaded")
+            return result
+
+        sleeps: list[float] = []
+
+        async def fake_sleep(delay: float) -> None:
+            sleeps.append(delay)
+
+        monkeypatch.setattr(ChatDeepSeek, "_agenerate", fake)
+        monkeypatch.setattr(llm_mod, "asleep", fake_sleep)
+        out = await self._model()._agenerate([])
+        assert out.generations[0].message.content == "ok"
+        assert calls == 2
+        assert sleeps == [1.0]
+
+    def test_generate_gives_up_after_overload_retries(self, monkeypatch):
+        calls = 0
+
+        def fake(*args: Any, **kwargs: Any):
+            nonlocal calls
+            calls += 1
+            raise ModelRateLimitError("inference service is overloaded")
+
+        sleeps: list[float] = []
+        monkeypatch.setattr(ChatDeepSeek, "_generate", fake)
+        monkeypatch.setattr(llm_mod, "sleep", sleeps.append)
+        with pytest.raises(ModelRateLimitError):
+            self._model()._generate([])
+        assert calls == llm_mod._OVERLOAD_RETRIES + 1
+        assert sleeps == [1.0, 2.0]
+
+    def test_generate_does_not_retry_non_overload_errors(self, monkeypatch):
+        calls = 0
+
+        def fake(*args: Any, **kwargs: Any):
+            nonlocal calls
+            calls += 1
+            raise ValueError("bad request")
+
+        monkeypatch.setattr(ChatDeepSeek, "_generate", fake)
+        monkeypatch.setattr(llm_mod, "sleep", lambda _: pytest.fail("slept"))
+        with pytest.raises(ValueError, match="bad request"):
+            self._model()._generate([])
+        assert calls == 1
 
     def test_opencode_providers_routed_through_repair_model(
         self, monkeypatch, clean_llm_state

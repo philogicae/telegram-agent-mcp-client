@@ -2,20 +2,22 @@
 
 import contextvars
 import re
+from asyncio import sleep as asleep
 from contextlib import suppress
 from logging import getLogger
 from os import getenv
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any
 
 import httpx
 from dotenv import load_dotenv
 from langchain.chat_models import BaseChatModel
 from langchain.messages import AIMessage, HumanMessage
+from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.outputs import ChatResult
 from langchain_deepseek import ChatDeepSeek
 from langchain_openai import ChatOpenAI
-from openai import AsyncOpenAI
+from openai import APIStatusError, AsyncOpenAI
 
 from ..utils import Singleton, extract_response, parse_tool_call_markup
 from . import elevenlabs
@@ -112,21 +114,54 @@ def _repair_tool_call_markup(message: Any) -> Any:
     )
 
 
+_OVERLOAD_RETRIES = 2
+_OVERLOAD_BACKOFF = 1.0
+
+
+def _is_overload(error: Exception) -> bool:
+    """429/rate-limit errors from the gateway - worth retrying same model."""
+    if isinstance(error, ModelRateLimitError):
+        return True
+    return isinstance(error, APIStatusError) and error.status_code == 429
+
+
+def _retry_delay(attempt: int) -> float:
+    return _OVERLOAD_BACKOFF * (2**attempt)
+
+
 class OpenCodeChatModel(ChatDeepSeek):
     """ChatDeepSeek over the opencode zen gateway with GLM leak repair.
 
     Inbound repair: GLM tool calls serialized as plain text are converted
     back into structured tool calls (see ``_repair_tool_call_markup``).
     Outbound ``name`` stripping is handled by the StripMessageNames
-    middleware at the agent layer.
+    middleware at the agent layer. Overload 429s are retried on the same
+    model with exponential backoff before giving up.
     """
 
     def _generate(
         self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any
     ) -> ChatResult:
-        result = super()._generate(
-            messages, stop=stop, run_manager=run_manager, **kwargs
-        )
+        attempt = 0
+        while True:
+            try:
+                result = super()._generate(
+                    messages, stop=stop, run_manager=run_manager, **kwargs
+                )
+                break
+            except Exception as error:
+                if not _is_overload(error) or attempt >= _OVERLOAD_RETRIES:
+                    raise
+                delay = _retry_delay(attempt)
+                attempt += 1
+                getLogger(__name__).warning(
+                    "LLM overloaded (%s) - retrying same model in %.1fs (%d/%d)",
+                    error,
+                    delay,
+                    attempt,
+                    _OVERLOAD_RETRIES,
+                )
+                sleep(delay)
         for gen in result.generations:
             gen.message = _repair_tool_call_markup(gen.message)
         return result
@@ -134,9 +169,26 @@ class OpenCodeChatModel(ChatDeepSeek):
     async def _agenerate(
         self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any
     ) -> ChatResult:
-        result = await super()._agenerate(
-            messages, stop=stop, run_manager=run_manager, **kwargs
-        )
+        attempt = 0
+        while True:
+            try:
+                result = await super()._agenerate(
+                    messages, stop=stop, run_manager=run_manager, **kwargs
+                )
+                break
+            except Exception as error:
+                if not _is_overload(error) or attempt >= _OVERLOAD_RETRIES:
+                    raise
+                delay = _retry_delay(attempt)
+                attempt += 1
+                getLogger(__name__).warning(
+                    "LLM overloaded (%s) - retrying same model in %.1fs (%d/%d)",
+                    error,
+                    delay,
+                    attempt,
+                    _OVERLOAD_RETRIES,
+                )
+                await asleep(delay)
         for gen in result.generations:
             gen.message = _repair_tool_call_markup(gen.message)
         return result

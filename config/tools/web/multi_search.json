@@ -12,7 +12,8 @@
   },
   "enable": ["searxng_web_search"]
 }
-/* all found tools: 4
+/* all found tools: 5
+reverse_image_search
 searxng_instance_info
 searxng_search_suggestions
 searxng_web_search
