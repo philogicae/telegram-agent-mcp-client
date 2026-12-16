@@ -99,6 +99,28 @@ class TestHandleRelay:
         await relay._handle_relay(instance, request)
         instance.bot.send.assert_not_awaited()
 
+    async def test_scheduled_turn_runs_injected_message(self, monkeypatch, instance):
+        monkeypatch.setattr(relay, "_RELAY_TOKEN", "secret")
+        chat = AsyncMock()
+        monkeypatch.setattr(relay, "telegram_chat", chat)
+        scheduled: list[Any] = []
+
+        def fake_create_task(coro: Any) -> Any:
+            scheduled.append(coro)
+            return SimpleNamespace(add_done_callback=lambda cb: None)
+
+        monkeypatch.setattr(relay, "create_task", fake_create_task)
+        request = FakeRequest(
+            body='{"chat_id": 42, "sender": "webapp", "prompt": "approve"}',
+            headers={"X-Relay-Token": "secret"},
+        )
+        await relay._handle_relay(instance, request)
+        await scheduled[0]
+        chat.assert_awaited_once()
+        msg = chat.await_args.args[1]
+        assert msg.chat.id == 42
+        assert msg.text == "approve"
+
 
 def _closed(coro: Any) -> Any:
     coro.close()
@@ -135,6 +157,14 @@ class TestApp:
         app = relay.start_relay(FakeInstance())
         assert app is not None
         assert list(app.router.routes())
+
+    async def test_relay_route_wrapper_delegates(self, monkeypatch):
+        monkeypatch.setattr(relay, "_RELAY_TOKEN", "secret")
+        app = relay.start_relay(FakeInstance())
+        assert app is not None
+        route = next(iter(app.router.routes()))
+        response = await route.handler(FakeRequest())
+        assert response.status == 401
 
     async def test_serve_starts_site_then_waits(self, monkeypatch):
         started: list[Any] = []

@@ -97,10 +97,7 @@ def _heading(m: re.Match) -> str:
 def _table(m: re.Match) -> str:
     rows_html = []
     for raw in m.group(0).strip().split("\n"):
-        line = raw.strip()
-        if not line.startswith("|"):
-            continue
-        cells = line.strip("|").split("|")
+        cells = raw.strip().strip("|").split("|")
         if all(set(c.strip()) <= set(" -:|") for c in cells):
             continue
         tag = "th" if not rows_html else "td"
@@ -113,8 +110,6 @@ def _ulist(m: re.Match) -> str:
     items = ""
     for raw_line in m.group(0).split("\n"):
         line = raw_line.strip()
-        if not line:
-            continue
         task = re.match(r"^[\-\*\+]\s+\[([ xX])\]\s+(.*)", line)
         if task:
             checked = task.group(1).lower() == "x"

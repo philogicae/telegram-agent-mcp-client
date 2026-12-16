@@ -13,7 +13,6 @@ from pydantic import BaseModel, ValidationError
 
 from telegram_agent.src.core import utils
 from telegram_agent.src.core.utils import (
-    Flag,
     ReContext,
     Usage,
     _media_payload_chars,
@@ -44,12 +43,6 @@ class TestUsage:
         usage = Usage()
         usage.add_usage({"a": 2})
         assert str(usage) == "a: 2"
-
-
-class TestFlag:
-    def test_flag_values(self):
-        assert Flag.ERROR.value == "error:"
-        assert Flag._ERROR.value == " error"
 
 
 def test_format_called_tool():

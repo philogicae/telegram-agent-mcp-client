@@ -1,4 +1,4 @@
-"""BetaSeries tools: check episode planning and mark episodes as downloaded."""
+"""BetaSeries tools: search/add series, check planning, mark episodes/seasons."""
 
 from collections import defaultdict
 from datetime import datetime
@@ -13,6 +13,7 @@ from pydantic import Field
 
 load_dotenv()
 
+# Extract in-browser from request headers x-betaseries-key/x-betaseries-token
 BETASERIES_API_KEY_TOKEN = getenv("BETASERIES_API_KEY_TOKEN", "")
 BETASERIES_API_KEY, BETASERIES_API_TOKEN = (
     BETASERIES_API_KEY_TOKEN.split(":", 1)
@@ -20,23 +21,23 @@ BETASERIES_API_KEY, BETASERIES_API_TOKEN = (
     else ("", "")
 )
 BETASERIES_USERNAME = getenv("BETASERIES_USERNAME", "")
-BASE_URL = "https://api.betaseries.com"
+BASE_URL = getenv("BETASERIES_BASE_URL", "https://api.betaseries.com").rstrip("/")
 
 
 def _date_to_weekday(date: str) -> str:
-    """Convert a date to a weekday."""
+    """Convert a YYYY-MM-DD date to its weekday name."""
     return datetime.strptime(date, "%Y-%m-%d").astimezone().strftime("%A")
 
 
 def _headers(auth: bool = False) -> dict[str, str]:
     """Build request headers, optionally including the auth token."""
-    h: dict[str, str] = {"X-BetaSeries-Key": BETASERIES_API_KEY}
+    headers = {"X-BetaSeries-Key": BETASERIES_API_KEY}
     if auth:
-        h["X-BetaSeries-Token"] = BETASERIES_API_TOKEN
-    return h
+        headers["X-BetaSeries-Token"] = BETASERIES_API_TOKEN
+    return headers
 
 
-def _get(endpoint: str, params: dict) -> dict[str, Any]:
+def _get(endpoint: str, params: dict[str, Any]) -> dict[str, Any]:
     """Perform a GET request to the BetaSeries API."""
     url = f"{BASE_URL}{endpoint}?{urlencode(params)}"
     response = requests.get(url, headers=_headers(), timeout=10)
@@ -44,12 +45,28 @@ def _get(endpoint: str, params: dict) -> dict[str, Any]:
     return response.json()
 
 
-def _post(endpoint: str, params: dict) -> dict[str, Any]:
+def _post(endpoint: str, params: dict[str, Any]) -> dict[str, Any]:
     """Perform an authenticated POST request to the BetaSeries API."""
     url = f"{BASE_URL}{endpoint}?{urlencode(params)}"
     response = requests.post(url, headers=_headers(auth=True), timeout=10)
     response.raise_for_status()
     return response.json()
+
+
+def _require_key() -> dict[str, str] | None:
+    """Return an error payload when the API key is missing."""
+    if not BETASERIES_API_KEY:
+        return {"error": "BETASERIES_API_KEY_TOKEN not set"}
+    return None
+
+
+def _require_auth() -> dict[str, str] | None:
+    """Return an error payload when the key or auth token is missing."""
+    if err := _require_key():
+        return err
+    if not BETASERIES_API_TOKEN:
+        return {"error": "BETASERIES_API_KEY_TOKEN has no auth token"}
+    return None
 
 
 def _find_user_id(username: str) -> int | None:
@@ -61,15 +78,75 @@ def _find_user_id(username: str) -> int | None:
     return None
 
 
-def _fetch_planning(user_id: int, undownloaded: bool, month: str | None) -> list[Any]:
-    """Fetch episode planning for a given user."""
-    params: dict[str, Any] = {"id": user_id}
-    if undownloaded:
-        params["unseen"] = "true"
-    if month:
-        params["month"] = month
-    data = _get("/planning/member", params)
-    return data.get("episodes", [])
+def _show_summary(show: dict[str, Any]) -> dict[str, Any]:
+    """Project the fields of a BetaSeries show used by planning responses."""
+    return {
+        "id": show.get("id"),
+        "title": show.get("title"),
+        "creation": show.get("creation"),
+        "status": show.get("status"),
+    }
+
+
+@tool
+def search_series(
+    query: Annotated[
+        str,
+        Field(description="Search terms"),
+    ],
+    max_items: Annotated[
+        int,
+        Field(description="Optional: max results (default 20, max 100)", default=20),
+    ] = 20,
+) -> dict[str, Any]:
+    """Search series on BetaSeries by name. No login required."""
+    if err := _require_key():
+        return err
+    try:
+        data = _get("/search/shows", {"text": query, "limit": max_items})
+    except requests.RequestException as e:
+        return {"error": f"Search failed: {e}"}
+    return {
+        "found_series": [
+            {
+                "id": show.get("id"),
+                "title": show.get("title"),
+                "release_date": show.get("release_date"),
+                "poster": show.get("poster"),
+                "followers": show.get("following"),
+            }
+            for show in data.get("shows", [])[:max_items]
+        ]
+    }
+
+
+@tool
+def add_series(
+    series_id: Annotated[
+        int,
+        Field(description="BetaSeries series ID to add"),
+    ],
+) -> dict[str, Any]:
+    """Add a series to the authenticated user's planning. Requires BetaSeries login."""
+    if err := _require_auth():
+        return err
+    try:
+        data = _post("/shows/show", {"id": series_id})
+    except requests.RequestException as e:
+        return {"error": f"Add failed: {e}"}
+    show = data.get("show", {})
+    return {
+        "id": show.get("id"),
+        "title": show.get("title"),
+        "description": show.get("description"),
+        "status": show.get("status"),
+        "seasons": show.get("seasons"),
+        "episodes": show.get("episodes"),
+        "genres": show.get("genres"),
+        "network": show.get("network"),
+        "country": show.get("country"),
+        "language": show.get("language"),
+    }
 
 
 @tool
@@ -103,61 +180,50 @@ def check_series_planning(
         ),
     ] = 20,
 ) -> dict[str, Any]:
+    """Check the BetaSeries episode release planning for a user. No login required.
+
+    Returns a dict mapping each date ``YYYY-MM-DD (Weekday)`` to a list of
+    episodes with their show, id, code, episode_title and downloaded status.
     """
-    Check the BetaSeries episode release planning. Default calling: all arguments omitted.
-    Usage: When needing to check episodes' release dates or undownloaded episodes.
-
-    Args:
-        username: Optional username to check planning for (default: configured user).
-        month: Optional month to check in YYYY-MM format (e.g. '2026-02').
-        undownloaded: If True, only return undownloaded episodes. Defaults to True.
-        max_items: Optional maximum number of items to return.
-
-    Returns:
-        A dict mapping each date ({YYYY-MM-DD} > {WEEKDAY}) to a list of episode dicts with id, code, date, show, and user info, or an error.
-
-    """
+    if err := _require_key():
+        return err
     user = username or BETASERIES_USERNAME
-    if not BETASERIES_API_KEY:
-        return {"error": "BETASERIES_API_KEY_TOKEN not set"}
     if not user:
         return {"error": "user not set"}
+    try:
+        user_id = _find_user_id(user)
+        if user_id is None:
+            return {"error": f"User '{user}' not found on BetaSeries"}
+        params: dict[str, Any] = {"id": user_id}
+        if undownloaded:
+            params["unseen"] = "true"
+        if month:
+            params["month"] = month
+        data = _get("/planning/member", params)
+    except requests.RequestException as e:
+        return {"error": f"Planning fetch failed: {e}"}
 
-    user_id = _find_user_id(user)
-    if user_id is None:
-        return {"error": f"User '{user}' not found on BetaSeries"}
-
-    episodes = _fetch_planning(user_id, undownloaded, month)
+    episodes = data.get("episodes", [])
     if not episodes:
         return {"info": "No episodes found"}
 
-    planning: dict[str, list[dict]] = defaultdict(list)
+    planning: dict[str, list[dict[str, Any]]] = defaultdict(list)
     count = 0
-    for ep in episodes:
-        eid = ep.get("id")
-        date = ep.get("date")
-        code = ep.get("code")
-        show = ep.get("show", {})
-        user = ep.get("user", {})
+    for episode in episodes:
+        date = episode.get("date")
+        code = episode.get("code")
         if not date or not code:
             continue
         if count >= max_items:
             break
-        planning[f"{date} > {_date_to_weekday(date)}"].append(
+        user_info = episode.get("user", {})
+        planning[f"{date} ({_date_to_weekday(date)})"].append(
             {
-                "id": eid,
+                "show": _show_summary(episode.get("show", {})),
+                "id": episode.get("id"),
                 "code": code,
-                "date": date,
-                "show": {
-                    "id": show.get("id"),
-                    "title": show.get("title"),
-                    "creation": show.get("creation"),
-                    "status": show.get("status"),
-                },
-                "user": {
-                    "downloaded": user.get("seen", False),
-                    "downloaded_date": user.get("seen_date"),
-                },
+                "episode_title": episode.get("title"),
+                "downloaded": user_info.get("seen", False),
             }
         )
         count += 1
@@ -168,50 +234,60 @@ def check_series_planning(
 def mark_episode_downloaded(
     episode_id: Annotated[
         int,
-        Field(
-            description="The BetaSeries episode ID to mark as downloaded",
-        ),
+        Field(description="BetaSeries episode ID"),
     ],
 ) -> dict[str, Any]:
+    """Mark an episode as downloaded. Requires BetaSeries login.
+
+    Call it automatically after downloading an episode.
     """
-    Mark a BetaSeries episode as downloaded for the default authenticated user.
-    Usage: After downloading an episode, you must automatically mark it.
-
-    Args:
-        episode_id: The BetaSeries episode ID (numeric) to mark as downloaded.
-
-    Returns:
-        An episode dict with id, code, date, show, and user info, or an error.
-
-    """
-    if not BETASERIES_API_KEY or not BETASERIES_API_TOKEN:
-        return {"error": "BETASERIES_API_KEY_TOKEN not set or missing token"}
-
+    if err := _require_auth():
+        return err
     try:
         data = _post("/episodes/watched", {"id": episode_id})
     except requests.RequestException as e:
-        return {"error": f"API request failed: {e}"}
-
-    ep = data.get("episode", {})
-    eid = ep.get("id")
-    date = ep.get("date")
-    code = ep.get("code")
-    show = ep.get("show", {})
-    user = ep.get("user", {})
-    if not date or not code:
-        return {"error": "episode not found"}
+        return {"error": f"Mark failed: {e}"}
+    episode = data.get("episode", {})
+    code = episode.get("code")
+    date = episode.get("date")
+    if not code or not date:
+        return {"error": "Episode not found"}
     return {
-        "id": eid,
+        "show": _show_summary(episode.get("show", {})),
+        "id": episode.get("id"),
         "code": code,
-        "date": date,
-        "show": {
-            "id": show.get("id"),
-            "title": show.get("title"),
-            "creation": show.get("creation"),
-            "status": show.get("status"),
-        },
-        "user": {
-            "downloaded": user.get("seen", False),
-            "downloaded_date": user.get("seen_date"),
-        },
+        "on_air": date,
+        "downloaded": episode.get("user", {}).get("seen", False),
+    }
+
+
+@tool
+def mark_season_downloaded(
+    series_id: Annotated[
+        int,
+        Field(description="BetaSeries series ID"),
+    ],
+    season: Annotated[
+        int,
+        Field(description="Season number to mark as downloaded"),
+    ],
+) -> dict[str, Any]:
+    """Mark all episodes of a season as downloaded. Requires BetaSeries login.
+
+    Call it automatically after downloading a complete season pack.
+    """
+    if err := _require_auth():
+        return err
+    try:
+        data = _post("/seasons/watched", {"id": series_id, "season": season})
+    except requests.RequestException as e:
+        return {"error": f"Mark season failed: {e}"}
+    episodes = data.get("episodes", {})
+    if not episodes:
+        return {"error": "Season not found"}
+    return {
+        "series_id": series_id,
+        "season": season,
+        "episodes": len(episodes),
+        "downloaded": True,
     }

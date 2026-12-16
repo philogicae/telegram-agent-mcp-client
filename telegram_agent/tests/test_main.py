@@ -1,7 +1,9 @@
 """Tests for ``telegram_agent/__main__.py``."""
 
+import runpy
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -144,6 +146,50 @@ class TestInstallPlaywright:
             main_mod.install_playwright()
         assert excinfo.value.code == 1
 
+    def test_permission_error_exits(self, monkeypatch):
+        def denied(cls):
+            raise PermissionError("denied")
+
+        monkeypatch.setattr(main_mod.Path, "home", classmethod(denied))
+        with pytest.raises(SystemExit) as excinfo:
+            main_mod.install_playwright()
+        assert excinfo.value.code == 1
+
+    def test_iterdir_error_treats_install_as_missing(self, monkeypatch, tmp_path):
+        home = tmp_path / "home"
+        (home / ".playwright").mkdir(parents=True)
+        monkeypatch.setenv("HOME", str(home))
+        calls = 0
+
+        def fake_iterdir(self):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise PermissionError("denied")
+            return iter(())
+
+        monkeypatch.setattr(main_mod.Path, "iterdir", fake_iterdir)
+        monkeypatch.setattr(main_mod.shutil, "which", lambda cmd: "/usr/bin/npm")
+        run = MagicMock()
+        monkeypatch.setattr(main_mod.subprocess, "run", run)
+        main_mod.install_playwright()
+        assert run.call_count == 3
+
+    def test_symlink_race_and_errors_are_tolerated(self, monkeypatch, tmp_path, capsys):
+        home = tmp_path / "home"
+        playwright = home / ".playwright"
+        (playwright / "chrome-1209").mkdir(parents=True)
+        (playwright / "chromium-1209").mkdir()
+        monkeypatch.setenv("HOME", str(home))
+        effects = iter([FileExistsError("race"), PermissionError("denied")])
+
+        def fake_symlink(self, src):
+            raise next(effects)
+
+        monkeypatch.setattr(main_mod.Path, "symlink_to", fake_symlink)
+        main_mod.install_playwright()
+        assert "Could not create symlink" in capsys.readouterr().out
+
 
 class TestImportHygiene:
     def test_import_is_quiet(self):
@@ -168,6 +214,16 @@ class TestImportHygiene:
         )
         assert "LangChainBetaWarning" not in proc.stderr
         assert "httpx2-noise" not in proc.stderr
+
+
+def test_main_guard_suppresses_keyboard_interrupt(monkeypatch):
+    def interrupted(self):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(main_mod.argparse.ArgumentParser, "parse_args", interrupted)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        runpy.run_module("telegram_agent", run_name="__main__")
 
 
 def _boom(value: Path) -> Path:

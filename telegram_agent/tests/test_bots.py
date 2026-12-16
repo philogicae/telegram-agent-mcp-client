@@ -52,6 +52,23 @@ def patched_gather(calls: list[Any]):
     return fake_gather
 
 
+class TestAgenticTelegramBot:
+    def test_constructor_wires_bot_and_log(self, monkeypatch):
+        monkeypatch.setattr(bots_mod, "TelegramLogger", lambda: "logger")
+        monkeypatch.setattr(
+            bots_mod,
+            "TelegramBot",
+            lambda telegram_id, **kwargs: ("bot", telegram_id, kwargs),
+        )
+        bot = bots_mod.AgenticTelegramBot(
+            "123:ABC", dev=True, managers={}, persist=True, max_msg_length=50
+        )
+        assert bot.log == "logger"
+        assert bot.bot == ("bot", "123:ABC", {"max_msg_length": 50})
+        assert bot.dev is True
+        assert bot.persist is True
+
+
 class TestRunTelegramBot:
     @pytest.mark.parametrize(
         ("env_var", "dev"),

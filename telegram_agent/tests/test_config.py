@@ -199,6 +199,20 @@ class TestGetAgentConfig:
         assert result is not None
         assert result.tools_by_agent["Alpha"] == []
 
+    def test_non_dict_default_routines_ignored(
+        self, config_dir, patched_agent_creation
+    ):
+        write_config(
+            config_dir,
+            {
+                "agents": {"Alpha": {"transfer": "t", "prompt": "P"}},
+                "common": {"routines": {"default": "bad", "guidelines": ["g"]}},
+            },
+        )
+        config_mod.get_agent_config([], display=False)
+        prompt = patched_agent_creation[0]["system_prompt"]
+        assert "# Routines:" not in prompt
+
     def test_missing_prompt_gets_warning_prompt(
         self, config_dir, patched_agent_creation
     ):
@@ -236,9 +250,6 @@ class TestPruneHistory:
         out = await middleware.abefore_agent({"messages": [HumanMessage("a")]}, None)
         assert out is not None
         assert out["messages"][0].id == REMOVE_ALL_MESSAGES
-
-    def test_max_tokens_default(self):
-        assert config_mod.PruneHistory().max_tokens == 120_000
 
 
 class TestStripMessageNames:

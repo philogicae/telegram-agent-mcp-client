@@ -1,5 +1,6 @@
 """Tests for ``telegram_agent/src/bot/abstract.py``."""
 
+import sys
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -66,6 +67,9 @@ class TestLogger:
     def test_received_returns_timer(self):
         assert isinstance(DummyLogger().received(object()), abstract.Timer)
 
+    def test_sent_base_noop(self):
+        assert DummyLogger().sent(object(), abstract.Timer()) is None
+
 
 class TestContracts:
     def test_fixed_default_returns_text(self):
@@ -77,6 +81,12 @@ class TestContracts:
 
 
 class TestBotThrottleAndExec:
+    def test_constructor_overrides_defaults(self):
+        bot = DummyBot(group_msg_trigger="?", waiting="wait", retries=2)
+        assert bot.group_msg_trigger == "?"
+        assert bot.waiting == "wait"
+        assert bot.retries == 2
+
     async def test_throttle_sleeps_for_remaining_gap(self, monkeypatch):
         bot = DummyBot(delay=0.5)
         sleeps: list[float] = []
@@ -172,6 +182,10 @@ class TestErrorClassification:
     def test_aiohttp_connection_error_is_network_error(self):
         assert abstract.Bot._is_network_error(aiohttp.ClientConnectionError("x"))
 
+    def test_missing_aiohttp_falls_back_to_false(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "aiohttp", None)
+        assert not abstract.Bot._is_network_error(ValueError("x"))
+
     def test_http_response_error_is_not_network_error(self):
         assert not abstract.Bot._is_network_error(aiohttp.ClientResponseError(None, ()))
 
@@ -213,6 +227,32 @@ class DummyAgentic(abstract.AgenticBot):
 
     async def start(self) -> None:
         return None
+
+
+class TestAbstractDefaults:
+    async def test_base_methods_are_noops(self):
+        bot = DummyBot()
+        for method in (
+            abstract.Bot.initialize,
+            abstract.Bot.start,
+            abstract.Bot.send,
+            abstract.Bot.reply,
+            abstract.Bot.edit,
+            abstract.Bot.pin,
+            abstract.Bot.unpin,
+            abstract.Bot.delete,
+        ):
+            assert await method(bot) is None
+        manager = DummyManager()
+        assert await abstract.Manager.start(manager) is None
+        assert await abstract.Manager.notify(manager, 1, {}) is None
+
+    async def test_manager_failure_notifications_raise(self):
+        manager = DummyManager()
+        with pytest.raises(NotImplementedError):
+            await manager.no_file(1, "file", "1MB")
+        with pytest.raises(NotImplementedError):
+            await manager.file_too_large(1, "file")
 
 
 class TestAgenticBot:

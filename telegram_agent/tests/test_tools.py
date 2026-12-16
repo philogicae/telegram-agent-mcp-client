@@ -254,7 +254,27 @@ class TestUpdateToolsComment:
         assert "Could not update tools comment" in capsys.readouterr().out
 
 
+class TestLoadToolConfig:
+    def test_creates_directory_and_processes_servers(self, tool_dir, monkeypatch):
+        monkeypatch.setattr(tools_mod, "TOOL_DIR", tool_dir / "missing")
+        config, filters = tools_mod._load_tool_config()
+        assert config == {}
+        assert filters == {}
+
+        monkeypatch.setattr(tools_mod, "TOOL_DIR", tool_dir)
+        (tool_dir / "web").mkdir()
+        (tool_dir / "web" / "s.json").write_text('{"command": "cmd"}')
+        config, _filters = tools_mod._load_tool_config()
+        assert config["web/s"]["transport"] == "stdio"
+
+
 class TestLoadPythonTools:
+    def test_spec_creation_failure_is_warned(self, tool_dir, monkeypatch, capsys):
+        (tool_dir / "bad.py").write_text("x = 1")
+        monkeypatch.setattr(tools_mod, "spec_from_file_location", lambda *a: None)
+        assert tools_mod._load_python_tools() == {}
+        assert "Could not create spec" in capsys.readouterr().out
+
     def test_loads_tool_functions(self, tool_dir):
         (tool_dir / "web").mkdir()
         (tool_dir / "web" / "mine.py").write_text(
@@ -350,6 +370,21 @@ class TestGetTools:
         out = await tools_mod.get_tools(display=False)
         assert out[0].args_schema == {"type": "object"}
 
+    async def test_exception_group_is_unwrapped(self, monkeypatch, capsys):
+        config = {"s": {"command": "cmd", "transport": "stdio"}}
+        _patch_loader(monkeypatch, config, {})
+
+        class FailingAdapter:
+            def __init__(self, target: dict[str, Any]) -> None:
+                pass
+
+            async def list_tools(self) -> list[Any]:
+                raise ExceptionGroup("group", [RuntimeError("inner boom")])
+
+        monkeypatch.setattr(tools_mod, "MCPAdapter", FailingAdapter)
+        assert await tools_mod.get_tools(display=False) == []
+        assert "inner boom" in capsys.readouterr().out
+
     async def test_tools_comment_updated(self, monkeypatch):
         config = {"s": {"command": "cmd", "transport": "stdio"}}
         _patch_loader(monkeypatch, config, {})
@@ -416,3 +451,25 @@ class TestGetTools:
         await tools_mod.get_tools(display=True)
         out = capsys.readouterr().out
         assert "Available tools: 1" in out
+
+    async def test_print_tools_renders_panel(self, monkeypatch, capsys):
+        async def fake_get_tools(display: bool = True, only_file: str | None = None):
+            return [make_tool("alpha")]
+
+        monkeypatch.setattr(tools_mod, "get_tools", fake_get_tools)
+        await tools_mod.print_tools()
+        out = capsys.readouterr().out
+        assert "Available Tools (1)" in out
+        assert "alpha" in out
+
+
+def test_invalid_introspection_ttl_falls_back(monkeypatch):
+    import importlib
+
+    monkeypatch.setenv("MCP_INTROSPECTION_TTL", "not-a-number")
+    try:
+        reloaded = importlib.reload(tools_mod)
+        assert reloaded._INTROSPECTION_TTL == 600.0
+    finally:
+        monkeypatch.delenv("MCP_INTROSPECTION_TTL", raising=False)
+        importlib.reload(tools_mod)

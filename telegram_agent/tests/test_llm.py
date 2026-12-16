@@ -198,6 +198,15 @@ class TestOpencodeSessionHeader:
         _set_opencode_session_header(request)
         assert "x-opencode-session" not in request.headers
 
+    async def test_async_hook_injects_session_header(self):
+        request = httpx.Request("GET", "http://x")
+        token = _OPENCODE_SESSION.set("sess-2")
+        try:
+            await llm_mod._aset_opencode_session_header(request)
+        finally:
+            _OPENCODE_SESSION.reset(token)
+        assert request.headers["x-opencode-session"] == "sess-2"
+
 
 class TestPick:
     def test_no_configured_providers(self, clean_llm_state, monkeypatch):
@@ -628,6 +637,21 @@ class TestOpenCodeChatModel:
         with pytest.raises(ModelRateLimitError):
             self._model()._generate([])
         assert calls == llm_mod._OVERLOAD_RETRIES + 1
+        assert sleeps == [1.0, 2.0]
+
+    async def test_agenerate_gives_up_after_overload_retries(self, monkeypatch):
+        async def fake(*args: Any, **kwargs: Any):
+            raise ModelRateLimitError("inference service is overloaded")
+
+        sleeps: list[float] = []
+
+        async def fake_sleep(delay: float) -> None:
+            sleeps.append(delay)
+
+        monkeypatch.setattr(ChatDeepSeek, "_agenerate", fake)
+        monkeypatch.setattr(llm_mod, "asleep", fake_sleep)
+        with pytest.raises(ModelRateLimitError):
+            await self._model()._agenerate([])
         assert sleeps == [1.0, 2.0]
 
     def test_generate_does_not_retry_non_overload_errors(self, monkeypatch):

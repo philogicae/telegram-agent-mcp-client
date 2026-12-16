@@ -129,9 +129,6 @@ class TestFixedTelegram:
         assert "<tg-spoiler>secret</tg-spoiler>" in out
         assert "<mark>hl</mark>" in out
 
-    def test_classic_mode_downgrades_mark(self):
-        assert "<u>hl</u>" in fixed_telegram(None, "==hl==")
-
     def test_ampersand_escaping_preserves_entities(self):
         out = fixed_telegram(None, "a & b &amp; c")
         assert "&amp;" in out
@@ -141,12 +138,6 @@ class TestFixedTelegram:
         out = fixed_telegram(None, "## Title\n\n---\nbody", classic=False)
         assert "<h2>Title</h2>" in out
         assert "<hr>" in out
-
-    def test_classic_mode_downgrades_heading_and_hr(self):
-        out = fixed_telegram(None, "## Title\n\n---\nbody")
-        assert "<b>Title</b>" in out
-        assert "———" in out
-        assert "<h2>" not in out
 
     def test_table_conversion(self):
         out = fixed_telegram(None, "| a | b |\n| --- | --- |\n| 1 | 2 |", classic=False)

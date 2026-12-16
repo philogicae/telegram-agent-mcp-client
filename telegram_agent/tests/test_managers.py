@@ -44,6 +44,10 @@ class TestTorrentModel:
 
 
 class TestDownloadNotify:
+    def test_constructor_applies_nonzero_delay(self):
+        manager = DownloadManager(FakeInstance(), delay=0.5)
+        assert manager.delay == 0.5
+
     async def test_notify_tracks_new_torrent(self):
         manager, instance = make_download_manager()
         await manager.notify(1, '{"hashString": "h1", "name": "N"}')
@@ -134,6 +138,39 @@ class TestTorrentStats:
 
 
 class TestRefresh:
+    async def test_refresh_media_lib_failure_is_logged(self, monkeypatch):
+        manager, instance = make_download_manager()
+
+        class FailingClient:
+            async def __aenter__(self) -> FailingClient:
+                return self
+
+            async def __aexit__(self, *args: Any) -> None:
+                return None
+
+            async def post(self, url: str) -> None:
+                raise RuntimeError("emby down")
+
+        monkeypatch.setattr(torrents_mod, "MEDIA_LIB_REFRESH", "http://emby/refresh")
+        monkeypatch.setattr(torrents_mod, "AsyncClient", lambda: FailingClient())
+        await manager.refresh_media_lib(2)
+        assert any(
+            level == "exception" and "Refreshing media lib failed" in text
+            for level, text in instance.log.events
+        )
+
+    async def test_refresh_media_lib_schedules_followup_cycles(self, monkeypatch):
+        manager, _instance = make_download_manager()
+        sleeps: list[float] = []
+
+        async def fake_sleep(delay: float) -> None:
+            sleeps.append(delay)
+
+        monkeypatch.setattr(torrents_mod, "MEDIA_LIB_REFRESH", None)
+        monkeypatch.setattr(torrents_mod, "sleep", fake_sleep)
+        await manager.refresh_media_lib(1)
+        assert sleeps == [60]
+
     async def test_spawn_refresh_skips_in_flight(self, monkeypatch):
         manager, instance = make_download_manager()
         manager._refresh_task = SimpleNamespace(done=lambda: False)
@@ -236,6 +273,43 @@ class TestDownloadChats:
         await manager.update_chats()
         assert instance.bot.sent
 
+    async def test_missing_torrent_reference_is_skipped(self):
+        manager, instance = make_download_manager()
+        manager.chats[1] = DownloadMessage(obj=None, prev="", torrent_ids={"ghost"})
+        await manager.update_chats()
+        assert instance.bot.sent == []
+
+    async def test_completed_torrent_disappearing_mid_loop_is_skipped(
+        self, monkeypatch
+    ):
+        manager, instance = make_download_manager()
+        manager.chats[1] = DownloadMessage(obj=None, prev="", torrent_ids={"h1", "h2"})
+        manager.torrents["h1"] = make_torrent(done=True)
+        manager.torrents["h2"] = make_torrent(done=True)
+        original_drop = manager._drop
+
+        def drop(message: Any, torrent_id: str) -> None:
+            original_drop(message, torrent_id)
+            for other in ("h1", "h2"):
+                if other != torrent_id:
+                    manager.torrents.pop(other, None)
+
+        monkeypatch.setattr(manager, "_drop", drop)
+        monkeypatch.setattr(manager, "_spawn_refresh", MagicMock())
+        await manager.update_chats()
+        assert any("✅ Release" in text for _, text in instance.bot.sent)
+
+    async def test_completed_torrent_removal_failure_is_logged(self, monkeypatch):
+        manager, instance = self.seeded()
+        manager.torrents["h1"].done = True
+        manager.client.remove_torrent = AsyncMock(return_value="permission denied")
+        monkeypatch.setattr(manager, "_spawn_refresh", MagicMock())
+        await manager.update_chats()
+        assert any(
+            "Failed to remove finished torrent" in text
+            for _, text in instance.log.events
+        )
+
     async def test_unreferenced_torrent_dropped(self, monkeypatch):
         manager, instance = make_download_manager()
         manager.chats[1] = DownloadMessage(
@@ -299,6 +373,22 @@ class TestDownloadFormatting:
         assert manager._format_speed(3 * 1024 * 1024) == "3.0MB/s"
         assert manager._format_speed(2 * 1024**3) == "2.0GB/s"
         assert manager._format_speed("bad") == "0B/s"
+
+    async def test_start_loop_logs_errors_and_continues(self, monkeypatch):
+        manager, instance = make_download_manager()
+        updates = AsyncMock(side_effect=RuntimeError("rpc down"))
+        chats = AsyncMock()
+        monkeypatch.setattr(manager, "update_torrent_stats", updates)
+        monkeypatch.setattr(manager, "update_chats", chats)
+
+        async def fake_sleep(_delay: float) -> None:
+            raise _Stop
+
+        monkeypatch.setattr(torrents_mod, "sleep", fake_sleep)
+        with pytest.raises(_Stop):
+            await manager.start()
+        assert any(level == "exception" for level, _ in instance.log.events)
+        chats.assert_not_awaited()
 
     async def test_start_loop_updates_then_sleeps(self, monkeypatch):
         manager, instance = make_download_manager()

@@ -15,8 +15,10 @@ from telegram_agent.tests.fakes import FakeAgent, FakeInstance, make_message
 class FakeChatLLM:
     def __init__(self, text: str = "result") -> None:
         self.text = text
+        self.messages: Any = None
 
     async def ainvoke(self, messages: Any) -> AIMessage:
+        self.messages = messages
         return AIMessage(self.text)
 
 
@@ -66,9 +68,15 @@ class TestMediaToText:
         assert out == "spoken words"
 
     async def test_image_uses_vision(self, monkeypatch):
-        patch_llm(monkeypatch, helper="helper", text='{"subject": "x"}')
-        out = await h._media_to_text([{"mime_type": "image/jpeg"}])
+        fake = patch_llm(monkeypatch, helper="helper", text='{"subject": "x"}')
+        out = await h._media_to_text(
+            [{"mime_type": "image/jpeg"}], context="show the dog"
+        )
         assert out == '{"subject": "x"}'
+        assert (
+            "User's message for context: show the dog"
+            in fake.messages[0].content[0]["text"]
+        )
 
     async def test_no_capable_provider(self, monkeypatch):
         patch_llm(monkeypatch, helper=None)
@@ -288,6 +296,21 @@ def _closed_task(coro: Any) -> Any:
 
 
 class TestChatWorker:
+    async def test_run_turn_exception_is_logged_and_cleaned_up(self, monkeypatch):
+        from asyncio import Queue
+
+        instance = FakeInstance()
+        printed: list[Any] = []
+        monkeypatch.setattr(h, "_run_turn", AsyncMock(side_effect=RuntimeError("boom")))
+        monkeypatch.setattr(h, "print_exc", lambda: printed.append(True))
+        queue: Queue[Any] = Queue()
+        queue.put_nowait(("msg", None, "timer"))
+        instance.chat_queues[123] = queue
+        await h._chat_worker(instance, 123)
+        assert printed == [True]
+        assert 123 not in instance.chat_queues
+        assert 123 not in instance.chat_workers
+
     async def test_drains_queue_and_cleans_up(self, monkeypatch):
         from asyncio import Queue
 
@@ -505,6 +528,14 @@ class TestRunTurn:
         await h._run_turn(instance, make_message("hi"), None, "timer")
         assert all(name != "send_voice" for name, _, _ in instance.bot.core.calls)
 
+    async def test_progress_sink_edits_reply(self):
+        instance = FakeInstance()
+        reply = make_message("", message_id=9)
+        sink = h._make_progress_sink(instance, reply)
+        await sink("panel")
+        assert instance.bot.edits[-1][:2] == (reply, "panel")
+        assert instance.bot.edits[-1][2]["model_text"] is True
+
 
 class TestVoiceHandler:
     def make_instance(self, listen: bool = True) -> FakeInstance:
@@ -552,6 +583,15 @@ class TestVoiceHandler:
     async def test_voice_without_payload_returns(self):
         instance = self.make_instance()
         await h.telegram_voice(instance, make_message("voice"))
+        assert instance.bot.sent == []
+
+    async def test_voice_ignores_disallowed_or_senderless_messages(self):
+        instance = FakeInstance(agent=FakeAgent(allowed={"1": "Other"}))
+        voice = {"file_id": "v", "file_unique_id": "u", "duration": 1}
+        await h.telegram_voice(instance, make_message("", voice=voice, user_id=456))
+        await h.telegram_voice(
+            instance, make_message("", voice=voice, user_id=1, from_user=False)
+        )
         assert instance.bot.sent == []
 
     async def test_ogg_document_queued_with_audio_media(self, monkeypatch):
@@ -694,6 +734,35 @@ class TestImageHandler:
         chat.assert_awaited_once()
         assert h._media_groups == {}
 
+    async def test_image_ignores_disallowed_and_photo_less_messages(self):
+        instance = self.make_instance()
+        photo = [{"file_id": "p", "file_unique_id": "u", "width": 1, "height": 1}]
+        await h.telegram_image(instance, make_message("", photo=photo, user_id=999))
+        await h.telegram_image(instance, make_message("text only"))
+        assert instance.bot.sent == []
+
+    async def test_superseded_album_callback_returns(self, monkeypatch, tmp_path):
+        instance = self.make_instance()
+        monkeypatch.setattr(
+            h, "_save_received_image", AsyncMock(return_value=str(tmp_path / "x.jpg"))
+        )
+        chat = AsyncMock()
+        monkeypatch.setattr(h, "telegram_chat", chat)
+        msg = make_message(
+            "",
+            photo=[{"file_id": "p", "file_unique_id": "u", "width": 1, "height": 1}],
+            media_group_id="race",
+            caption="album",
+        )
+
+        async def fake_sleep(_: float) -> None:
+            h._media_groups["race"]["images"].append((b"IMG2", "/tmp/y.jpg"))
+
+        monkeypatch.setattr(h, "sleep", fake_sleep)
+        await h.telegram_image(instance, msg)
+        chat.assert_not_awaited()
+        assert len(h._media_groups["race"]["images"]) == 2
+
     async def test_error_reported_and_group_cleaned(self, monkeypatch):
         instance = self.make_instance()
         instance.bot.core.get_file = AsyncMock(side_effect=RuntimeError("boom"))
@@ -741,6 +810,54 @@ class TestVoiceTranscription:
         for data, _ in segments:
             assert data[:4] == b"RIFF"
             assert data[8:12] == b"WAVE"
+
+    async def test_decode_pcm_runs_ffmpeg(self, monkeypatch):
+        proc = SimpleNamespace(
+            returncode=0, communicate=AsyncMock(return_value=(b"PCM", b""))
+        )
+        spawn = AsyncMock(return_value=proc)
+        monkeypatch.setattr(h, "create_subprocess_exec", spawn)
+        assert await h._decode_pcm(b"OGG") == b"PCM"
+        assert spawn.await_args.args[:2] == ("ffmpeg", "-i")
+
+    async def test_decode_pcm_rejects_failed_or_empty_output(self, monkeypatch):
+        for returncode, pcm in ((1, b"PCM"), (0, b"")):
+            proc = SimpleNamespace(
+                returncode=returncode,
+                communicate=AsyncMock(return_value=(pcm, b"")),
+            )
+            monkeypatch.setattr(
+                h, "create_subprocess_exec", AsyncMock(return_value=proc)
+            )
+            with pytest.raises(RuntimeError, match="could not decode"):
+                await h._decode_pcm(b"OGG")
+
+    async def test_dedicated_elevenlabs_stt_skips_segmentation(self, monkeypatch):
+        monkeypatch.setattr(
+            h.LLM,
+            "pick",
+            staticmethod(lambda *caps, **kw: elevenlabs.STT_PROVIDER),
+        )
+        segment = AsyncMock(return_value="ok")
+        monkeypatch.setattr(h, "_transcribe_segment", segment)
+        assert await h._transcribe_voice(b"OGG", 10, "audio/ogg") == "ok"
+        segment.assert_awaited_once_with(b"OGG", "audio/ogg", 10.0)
+
+    async def test_undated_decode_failure_falls_back_to_single_call(self, monkeypatch):
+        monkeypatch.setattr(
+            h, "_decode_pcm", AsyncMock(side_effect=RuntimeError("no ffmpeg"))
+        )
+        segment = AsyncMock(return_value="texte")
+        monkeypatch.setattr(h, "_transcribe_segment", segment)
+        assert await h._transcribe_voice(b"OGG", None, "audio/ogg") == "texte"
+        segment.assert_awaited_once_with(b"OGG", "audio/ogg", 0.0)
+
+    async def test_single_segment_keeps_original_audio(self, monkeypatch):
+        monkeypatch.setattr(h, "_decode_pcm", AsyncMock(return_value=self.pcm(1)))
+        segment = AsyncMock(return_value="texte")
+        monkeypatch.setattr(h, "_transcribe_segment", segment)
+        assert await h._transcribe_voice(b"OGG", 200, "audio/ogg") == "texte"
+        segment.assert_awaited_once_with(b"OGG", "audio/ogg", 200)
 
     async def test_short_voice_note_keeps_single_call(self, monkeypatch):
         monkeypatch.setattr(h, "_STT_MIN_CHARS_PER_SECOND", 0.0)

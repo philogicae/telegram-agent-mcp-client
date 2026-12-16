@@ -169,6 +169,12 @@ class TestEdit:
         bot = make_bot()
         assert await bot.edit(make_message(), "text") is False
 
+    async def test_cache_without_content_returns_false(self):
+        bot = make_bot()
+        message = make_message("orig")
+        bot.edit_cache[message.id] = {"current": 0}
+        assert await bot.edit(message, "text") is False
+
     async def test_normal_edit_updates_content(self):
         bot, message = self.setup_edit()
         result = await bot.edit(message, "new")
@@ -325,6 +331,57 @@ class TestPinUnpinDelete:
         assert await bot.delete(message) is False
 
 
+class TestRichRequest:
+    def install_http(self, monkeypatch, payload: dict[str, Any], fail: bool = False):
+        class Response:
+            def __init__(self) -> None:
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args: Any) -> None:
+                return None
+
+            def raise_for_status(self) -> None:
+                if fail:
+                    raise RuntimeError("http error")
+
+            async def json(self) -> dict[str, Any]:
+                return payload
+
+        class Session:
+            def __init__(self, timeout: Any = None) -> None:
+                self.timeout = timeout
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args: Any) -> None:
+                return None
+
+            def post(self, url: str, json: dict[str, Any]) -> Response:
+                return Response()
+
+        import telegram_agent.src.bot.instances.telegram as tg
+
+        monkeypatch.setattr(tg.aiohttp, "ClientSession", Session)
+
+    async def test_rich_request_returns_result(self, monkeypatch):
+        self.install_http(monkeypatch, {"ok": True, "result": {"message_id": 1}})
+        bot = make_bot()
+        assert await bot._rich_request("sendRichMessage", {"a": 1}) == {"message_id": 1}
+
+    async def test_rich_request_rejects_http_and_api_errors(self, monkeypatch):
+        bot = make_bot()
+        self.install_http(monkeypatch, {"ok": True}, fail=True)
+        with pytest.raises(RuntimeError, match="http error"):
+            await bot._rich_request("sendRichMessage", {})
+        self.install_http(monkeypatch, {"ok": False})
+        with pytest.raises(RuntimeError, match="Telegram API error"):
+            await bot._rich_request("sendRichMessage", {})
+
+
 class TestSendRich:
     def message_json(self) -> dict[str, Any]:
         return {
@@ -384,6 +441,80 @@ class TestInitializeAndStart:
             image=AsyncMock(),
         )
         assert bot.id == "42"
+
+    async def test_initialized_handlers_dispatch_to_callbacks(self):
+        bot = make_bot()
+        bot.core.set_my_commands = AsyncMock()
+        bot.core.get_me = AsyncMock(return_value=SimpleNamespace(id=42))
+        callbacks = {
+            "chat": AsyncMock(),
+            "document": AsyncMock(),
+            "voice": AsyncMock(),
+            "image": AsyncMock(),
+        }
+        await bot.initialize(**callbacks)
+        text_handler = next(
+            h
+            for h in bot.core.message_handlers
+            if h["filters"]["content_types"] == ["text"]
+        )
+        message = make_message("!hello", chat_type="group")
+        await text_handler["function"](message)
+        assert message.text == "hello"
+        callbacks["chat"].assert_awaited_once_with(message)
+
+        doc_handler = next(
+            h
+            for h in bot.core.message_handlers
+            if h["filters"]["content_types"] == ["document"]
+        )
+        doc = make_message(
+            "",
+            document={
+                "file_id": "d",
+                "file_unique_id": "u",
+                "file_name": "report.pdf",
+                "mime_type": "application/pdf",
+            },
+        )
+        await doc_handler["function"](doc)
+        callbacks["document"].assert_awaited_once_with(doc)
+
+        voice_handler = next(
+            h
+            for h in bot.core.message_handlers
+            if h["filters"]["content_types"] == ["voice", "audio", "document"]
+        )
+        voice = make_message(
+            "", voice={"file_id": "v", "file_unique_id": "u", "duration": 1}
+        )
+        await voice_handler["function"](voice)
+        callbacks["voice"].assert_awaited_once_with(voice)
+
+        photo_handler = next(
+            h
+            for h in bot.core.message_handlers
+            if h["filters"]["content_types"] == ["photo"]
+        )
+        photo = make_message(
+            "",
+            photo=[{"file_id": "p", "file_unique_id": "u", "width": 1, "height": 1}],
+        )
+        await photo_handler["function"](photo)
+        callbacks["image"].assert_awaited_once_with(photo)
+
+        page_handler = bot.core.callback_query_handlers[0]["function"]
+        page_msg = make_message("page", message_id=77)
+        bot.edit_cache[77] = {
+            "current": 0,
+            "pages": ["a", "b"],
+            "content": ["a b"],
+        }
+        bot.core.edit_message_text = AsyncMock(return_value=make_message("edited"))
+        await page_handler(SimpleNamespace(data="next", message=page_msg))
+        bot.core.edit_message_text.assert_awaited_once()
+
+        await page_handler(SimpleNamespace(data="next", message="not-a-message"))
 
     async def test_voice_handler_claims_audio_and_audio_documents(self):
         bot = make_bot()

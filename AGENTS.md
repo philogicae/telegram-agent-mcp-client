@@ -16,7 +16,6 @@ uv run ruff format .      # format only
 uv run ruff check .       # lint only
 uv run ty check           # type check
 uv run pytest             # test suite (add --cov=telegram_agent for a coverage report)
-uv run python -m telegram_agent.tests.test_prune   # manual regression checks
 uv run telegram-agent-mcp-client --tools    # verify tool discovery
 uv run telegram-agent-mcp-client --agents   # verify agent config
 ```
@@ -27,8 +26,7 @@ uv run telegram-agent-mcp-client --agents   # verify agent config
 
 ## Testing instructions
 
-- pytest suite: `uv run pytest` (or `-n auto --dist worksteal --cov=telegram_agent` for CI parity). Tests live in `telegram_agent/tests/`; 581 tests at ~96% line coverage. No network/Telegram/LLM calls: external boundaries are faked via `telegram_agent/tests/fakes.py`, and `conftest.py` disables `.env` loading and redirects `CONFIG_DIR`/`DATA_DIR` to a throwaway directory.
-- `uv run python -m telegram_agent.tests.test_prune` remains the manual regression runner (also exercised by `pytest` via `test_prune_pytest.py`).
+- pytest suite: `uv run pytest` (or `-n auto --dist worksteal --cov=telegram_agent` for CI parity). Tests live in `telegram_agent/tests/`; full line coverage target is 100%. No network/Telegram/LLM calls: external boundaries are faked via `telegram_agent/tests/fakes.py`, and `conftest.py` disables `.env` loading and redirects `CONFIG_DIR`/`DATA_DIR` to a throwaway directory.
 - Everything else (bot behavior end-to-end): manual QA via dev bot.
 
 ## Security considerations

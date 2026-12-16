@@ -110,7 +110,6 @@ compose.yaml · extended.yaml
 ./scripts/dev.sh    # uv lock/sync · Ruff format/lint · ty · pytest · shfmt/shellcheck · Prettier
 
 uv run pytest                                            # full suite
-uv run python -m telegram_agent.tests.test_prune         # standalone regression checks
 ```
 
 CI runs Ruff format/lint, `ty` and `pytest` on every push; tagged builds also publish distributions. See [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml).

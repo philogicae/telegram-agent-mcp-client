@@ -210,6 +210,17 @@ class TestUserManagement:
 
 
 class TestAgentInit:
+    def test_constructor_collects_list_or_single_tool(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(agent_mod, "CONFIG_DIR", str(tmp_path))
+        monkeypatch.setattr(Agent, "agents", agent_mod.Dict())
+        first, second = object(), object()
+        list_agent = Agent([first, second])
+        single_agent = Agent(first)
+        assert list_agent.tools == [first, second]
+        assert single_agent.tools == [first]
+        assert list_agent.__enter__() is list_agent
+        assert list_agent.__exit__(None, None, None) is None
+
     async def test_init_without_tools(self, tmp_path, monkeypatch):
         monkeypatch.setattr(agent_mod, "CONFIG_DIR", str(tmp_path))
 
@@ -249,6 +260,106 @@ class TestChat:
         agent = self.make({"admin": {"users": {"-1": "Developer"}}}, {"admin": swarm})
         events = [event async for event in agent.chat("hi")]
         assert events == [("A", "hello", True, {})]
+
+    async def test_reasoning_printed_and_unknown_chunks_skipped(self):
+        msg = AIMessage("hello", additional_kwargs={"reasoning_content": "why"})
+        swarm = make_swarm(streams=[[{"other": {}}, chunk_model(msg)]])
+        agent = self.make({"admin": {"users": {"-1": "Developer"}}}, {"admin": swarm})
+        events = [event async for event in agent.chat("hi")]
+        assert events[-1][:3] == ("A", "hello", True)
+
+    async def test_explanatory_text_with_tool_calls_is_yielded(self):
+        call = AIMessage(
+            "Let me check.",
+            tool_calls=[{"name": "web_search", "id": "1", "args": {"q": "x"}}],
+        )
+        result = ToolMessage("ok", name="web_search", tool_call_id="1")
+        swarm = make_swarm(
+            tools_by_agent={"A": ["web_search"]},
+            streams=[
+                [chunk_model(call), chunk_tools(result), chunk_model(AIMessage("done"))]
+            ],
+        )
+        agent = self.make({"admin": {"users": {"-1": "Developer"}}}, {"admin": swarm})
+        events = [event async for event in agent.chat("hi")]
+        assert ("A", "Let me check.", False, {"model_text": True}) in events
+
+    async def test_tool_result_without_any_call_line_appends_line(self):
+        result = ToolMessage("ok", name="web_search", tool_call_id="")
+        swarm = make_swarm(
+            tools_by_agent={"A": ["web_search"]},
+            streams=[[chunk_tools(result), chunk_model(AIMessage("done"))]],
+        )
+        agent = self.make({"admin": {"users": {"-1": "Developer"}}}, {"admin": swarm})
+        events = [event async for event in agent.chat("hi")]
+        assert any(
+            "✅ Web Search" in event[1]
+            for event in events
+            if event[3].get("tool_block")
+        )
+
+    async def test_think_tool_call_is_logged(self):
+        call = AIMessage("", tool_calls=[{"name": "think", "id": "t", "args": {}}])
+        swarm = make_swarm(
+            tools_by_agent={"A": ["think"]},
+            streams=[[chunk_model(call)], [chunk_model(AIMessage("done"))]],
+            history=[AIMessage("previous")],
+        )
+        agent = self.make({"admin": {"users": {"-1": "Developer"}}}, {"admin": swarm})
+        events = [event async for event in agent.chat("hi")]
+        assert events[-1][:3] == ("A", "done", True)
+
+    async def test_usage_metadata_is_accounted(self):
+        msg = AIMessage(
+            "done",
+            usage_metadata={"input_tokens": 1, "output_tokens": 2, "total_tokens": 3},
+        )
+        swarm = make_swarm(streams=[[chunk_model(msg)]])
+        agent = self.make({"admin": {"users": {"-1": "Developer"}}}, {"admin": swarm})
+        events = [event async for event in agent.chat("hi")]
+        assert events[-1][1] == "done"
+
+    async def test_dev_mode_logs_steps_and_images(self):
+        call = AIMessage(
+            "", tool_calls=[{"name": "web_search", "id": "1", "args": {"q": "x"}}]
+        )
+        result = ToolMessage(
+            dumps({"graph_path": "/tmp/graph.png"}),
+            name="web_search",
+            tool_call_id="1",
+        )
+        final_text = (
+            "This final answer is deliberately longer than forty five characters."
+        )
+        swarm = make_swarm(
+            tools_by_agent={"A": ["web_search"]},
+            streams=[
+                [
+                    chunk_model(call),
+                    chunk_tools(result),
+                    chunk_model(AIMessage(final_text)),
+                ]
+            ],
+        )
+        agent = self.make({"admin": {"users": {"-1": "Developer"}}}, {"admin": swarm})
+        agent.dev = True
+        events = [event async for event in agent.chat("hi")]
+        assert events[-1][1] == final_text
+        assert events[-1][3]["images"] == ["/tmp/graph.png"]
+
+    async def test_retry_guard_resumes_after_short_transfer(self):
+        history = [
+            ToolMessage("transfer", name="transfer_to_B", tool_call_id="1"),
+            AIMessage("previous"),
+        ]
+        recovered = "Recovered with a complete answer that is long enough to finish."
+        swarm = make_swarm(
+            streams=[[], [chunk_model(AIMessage(recovered))]],
+            history=history,
+        )
+        agent = self.make({"admin": {"users": {"-1": "Developer"}}}, {"admin": swarm})
+        events = [event async for event in agent.chat("hi")]
+        assert events[-1][1] == recovered
 
     async def test_markup_only_final_auto_recovers_invisibly(self):
         leak = (
@@ -610,6 +721,53 @@ class TestChat:
 
 
 class TestAgentSwarmConstruction:
+    def test_generate_png_saves_graph_and_exits(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(agent_mod, "CONFIG_DIR", str(tmp_path))
+        (tmp_path / "user_config.json").write_text(
+            dumps({"grp": {"agents": ["A"], "users": {}}})
+        )
+        fake_config = SimpleNamespace(
+            agents=["agentA"],
+            active="A",
+            tools_by_agent={"A": []},
+            transfer_instructions={},
+        )
+        monkeypatch.setattr(agent_mod, "get_agent_config", lambda *a, **k: fake_config)
+        drawn: list[str] = []
+
+        class FakeGraph:
+            def draw_mermaid_png(self, output_file_path: str) -> None:
+                drawn.append(output_file_path)
+
+        class FakeSwarmBuilder:
+            def __init__(self, agents: Any, default_active_agent: str) -> None:
+                pass
+
+            def compile(self, checkpointer: Any = None, debug: bool = False) -> Any:
+                return SimpleNamespace(get_graph=lambda: FakeGraph())
+
+        monkeypatch.setattr(agent_mod, "create_swarm", FakeSwarmBuilder)
+        monkeypatch.setattr(agent_mod, "checkpointer", lambda dev, persist: None)
+        monkeypatch.setattr(Agent, "agents", agent_mod.Dict())
+        with pytest.raises(SystemExit):
+            Agent([], generate_png=True)
+        assert drawn == [f"{tmp_path}/grp_graph.png"]
+
+    def test_existing_group_is_not_rebuilt(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(agent_mod, "CONFIG_DIR", str(tmp_path))
+        (tmp_path / "user_config.json").write_text(
+            dumps({"grp": {"agents": ["A"], "users": {}}})
+        )
+        existing = object()
+        monkeypatch.setattr(Agent, "agents", agent_mod.Dict({"grp": existing}))
+
+        def fail(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("should not rebuild")
+
+        monkeypatch.setattr(agent_mod, "get_agent_config", fail)
+        Agent([])
+        assert Agent.agents["grp"] is existing
+
     def test_builds_swarms_from_user_config(self, tmp_path, monkeypatch):
         monkeypatch.setattr(agent_mod, "CONFIG_DIR", str(tmp_path))
         (tmp_path / "user_config.json").write_text(
