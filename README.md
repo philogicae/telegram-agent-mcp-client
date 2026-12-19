@@ -3,7 +3,7 @@
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://docs.astral.sh/uv/getting-started/installation/)
 [![Python](https://img.shields.io/badge/python-3.14%2B-blue)](https://www.python.org/downloads/)
 [![Actions status](https://github.com/philogicae/telegram-agent-mcp-client/actions/workflows/ci-cd.yml/badge.svg?cache-control=no-cache)](https://github.com/philogicae/telegram-agent-mcp-client/actions)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 [![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-6E56CF)](https://deepwiki.com/philogicae/telegram-agent-mcp-client)
 
 A multi-agent Telegram bot built on [LangGraph Swarm](https://github.com/langchain-ai/langgraph-swarm). A friendly coordinator routes user requests to specialized agents - Search, Image Manager, Media, Planning Manager (Kaneo), Home Assistant, and more - declared in `config/agent_config.json` and backed by tools loaded from **MCP servers** and **native Python tools**. Handles multimodal input (text, voice, images) and TTS voice replies.
@@ -116,4 +116,4 @@ CI runs Ruff format/lint, `ty` and `pytest` on every push; tagged builds also pu
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0](LICENSE) — MIT-style terms for everyone except Anthropic, PBC.

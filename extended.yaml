@@ -35,16 +35,17 @@ networks:
 services:
   transmission:
     container_name: transmission
-    image: lscr.io/linuxserver/transmission:4.0.6 # until latest is fixed
+    image: lscr.io/linuxserver/transmission:latest
+    pull_policy: always
     restart: unless-stopped
     #ports: # Not needed on host
     #  - 9091:9091 # Web UI port
-    #  - 51413:51413 # Torrent port (TCP)
-    #  - 51413:51413/udp # Torrent port (UDP)
+    #  - 52317:52317 # Torrent port (TCP)
+    #  - 52317:52317/udp # Torrent port (UDP)
     env_file:
       - docker-envs/transmission.env
     environment:
-      - PUID=99 # Unraid nobody, so Emby (99:100) can write in downloaded folders
+      - PUID=99 # Unraid nobody
       - PGID=100 # Unraid users
       - UMASK=002 # group-writable files (664) and folders (775)
       - USER=${TRANSMISSION_USER:-}
@@ -76,6 +77,7 @@ services:
   torrent-search-api:
     container_name: torrent-search-api
     image: philogicae/torrent-search-mcp:latest
+    pull_policy: always
     restart: unless-stopped
     init: true
     ports:
