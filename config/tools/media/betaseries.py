@@ -31,17 +31,49 @@ def _date_to_weekday(date: str) -> str:
 
 def _headers(auth: bool = False) -> dict[str, str]:
     """Build request headers, optionally including the auth token."""
-    headers = {"X-BetaSeries-Key": BETASERIES_API_KEY}
+    headers = {
+        "X-BetaSeries-Key": BETASERIES_API_KEY,
+        "X-BetaSeries-Version": "3.0",
+    }
     if auth:
         headers["X-BetaSeries-Token"] = BETASERIES_API_TOKEN
     return headers
+
+
+def _error_detail(response: requests.Response) -> str:
+    """Extract the human-readable error list from a BetaSeries response."""
+    try:
+        errors = response.json().get("errors") or []
+    except ValueError, AttributeError:
+        return ""
+    messages: list[str] = []
+    for error in errors:
+        if not isinstance(error, dict):
+            continue
+        text = error.get("text") or "Unknown error"
+        code = error.get("code")
+        messages.append(f"{text} (code {code})" if code is not None else str(text))
+    return "; ".join(messages)
+
+
+def _raise_for_status(response: requests.Response) -> None:
+    """Raise with the API error details instead of a bare HTTP 400."""
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        detail = _error_detail(response)
+        if not detail:
+            raise
+        raise requests.HTTPError(
+            f"HTTP {response.status_code}: {detail}", response=response
+        ) from exc
 
 
 def _get(endpoint: str, params: dict[str, Any]) -> dict[str, Any]:
     """Perform a GET request to the BetaSeries API."""
     url = f"{BASE_URL}{endpoint}?{urlencode(params)}"
     response = requests.get(url, headers=_headers(), timeout=10)
-    response.raise_for_status()
+    _raise_for_status(response)
     return response.json()
 
 
@@ -49,7 +81,7 @@ def _post(endpoint: str, params: dict[str, Any]) -> dict[str, Any]:
     """Perform an authenticated POST request to the BetaSeries API."""
     url = f"{BASE_URL}{endpoint}?{urlencode(params)}"
     response = requests.post(url, headers=_headers(auth=True), timeout=10)
-    response.raise_for_status()
+    _raise_for_status(response)
     return response.json()
 
 
@@ -214,16 +246,19 @@ def check_series_planning(
         code = episode.get("code")
         if not date or not code:
             continue
+        user_info = episode.get("user") or {}
+        downloaded = user_info.get("downloaded", False)
+        if undownloaded and downloaded:
+            continue
         if count >= max_items:
             break
-        user_info = episode.get("user", {})
         planning[f"{date} ({_date_to_weekday(date)})"].append(
             {
                 "show": _show_summary(episode.get("show", {})),
                 "id": episode.get("id"),
                 "code": code,
                 "episode_title": episode.get("title"),
-                "downloaded": user_info.get("seen", False),
+                "downloaded": downloaded,
             }
         )
         count += 1
@@ -244,7 +279,7 @@ def mark_episode_downloaded(
     if err := _require_auth():
         return err
     try:
-        data = _post("/episodes/watched", {"id": episode_id})
+        data = _post("/episodes/downloaded", {"id": episode_id})
     except requests.RequestException as e:
         return {"error": f"Mark failed: {e}"}
     episode = data.get("episode", {})
@@ -257,7 +292,7 @@ def mark_episode_downloaded(
         "id": episode.get("id"),
         "code": code,
         "on_air": date,
-        "downloaded": episode.get("user", {}).get("seen", False),
+        "downloaded": episode.get("user", {}).get("downloaded", False),
     }
 
 
@@ -279,15 +314,20 @@ def mark_season_downloaded(
     if err := _require_auth():
         return err
     try:
-        data = _post("/seasons/watched", {"id": series_id, "season": season})
+        data = _get("/shows/episodes", {"id": series_id, "season": season})
+        episodes = data.get("episodes", [])
+        episode_ids = [
+            episode["id"] for episode in episodes if episode.get("id") is not None
+        ]
+        if not episode_ids:
+            return {"error": "Season not found"}
+        for episode_id in episode_ids:
+            _post("/episodes/downloaded", {"id": episode_id})
     except requests.RequestException as e:
         return {"error": f"Mark season failed: {e}"}
-    episodes = data.get("episodes", {})
-    if not episodes:
-        return {"error": "Season not found"}
     return {
         "series_id": series_id,
         "season": season,
-        "episodes": len(episodes),
+        "episodes": len(episode_ids),
         "downloaded": True,
     }

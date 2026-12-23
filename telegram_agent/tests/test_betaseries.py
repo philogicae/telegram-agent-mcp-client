@@ -28,23 +28,27 @@ def bs(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 class FakeResponse:
-    def __init__(self, payload: dict[str, Any]) -> None:
+    def __init__(self, payload: dict[str, Any], status_code: int = 200) -> None:
         self.payload = payload
+        self.status_code = status_code
 
     def raise_for_status(self) -> None:
-        return None
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} Client Error", response=self)
 
     def json(self) -> dict[str, Any]:
         return self.payload
 
 
 def _get(
-    bs: Any, monkeypatch: pytest.MonkeyPatch, payload: dict[str, Any]
+    bs: Any, monkeypatch: pytest.MonkeyPatch, payload: dict[str, Any] | Exception
 ) -> list[Any]:
     calls: list[Any] = []
 
     def fake_get(url: str, **kwargs: Any) -> FakeResponse:
         calls.append((url, kwargs))
+        if isinstance(payload, Exception):
+            raise payload
         return FakeResponse(payload)
 
     monkeypatch.setattr(bs.requests, "get", fake_get)
@@ -155,6 +159,7 @@ class TestSearchAndAdd:
         assert bs.add_series.func(7) == show
         assert "id=7" in calls[0][0]
         assert calls[0][1]["headers"]["X-BetaSeries-Token"] == "token"
+        assert calls[0][1]["headers"]["X-BetaSeries-Version"] == "3.0"
 
     def test_add_series_request_error(
         self, bs: Any, monkeypatch: pytest.MonkeyPatch
@@ -182,7 +187,7 @@ class TestPlanning:
                             "creation": "2025",
                             "status": "Continuing",
                         },
-                        "user": {"seen": False},
+                        "user": {"downloaded": False},
                     },
                     {"id": 12, "code": "", "date": "2026-02-03"},
                     {
@@ -191,7 +196,7 @@ class TestPlanning:
                         "date": "2026-02-04",
                         "title": "Next",
                         "show": {"id": 5, "title": "Show"},
-                        "user": {"seen": True},
+                        "user": {"downloaded": True},
                     },
                     {"id": 14, "code": "S01E03", "date": "2026-02-05", "title": "Cut"},
                 ]
@@ -237,6 +242,38 @@ class TestPlanning:
         monkeypatch.setattr(bs.requests, "get", fake_get)
         assert bs.check_series_planning.func() == {"info": "No episodes found"}
         assert "unseen=true" in calls[1]
+        assert "id=9" in calls[1]
+
+    def test_planning_filters_downloaded(
+        self, bs: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        responses = [
+            {"users": [{"login": "viewer", "id": 9}]},
+            {
+                "episodes": [
+                    {
+                        "id": 11,
+                        "code": "S01E01",
+                        "date": "2026-02-03",
+                        "user": {"downloaded": True},
+                    },
+                    {
+                        "id": 12,
+                        "code": "S01E02",
+                        "date": "2026-02-04",
+                        "user": {"downloaded": False},
+                    },
+                ]
+            },
+        ]
+
+        def fake_get(url: str, **kwargs: Any) -> FakeResponse:
+            return FakeResponse(responses.pop(0))
+
+        monkeypatch.setattr(bs.requests, "get", fake_get)
+        result = bs.check_series_planning.func()
+        assert list(result) == ["2026-02-04 (Wednesday)"]
+        assert result["2026-02-04 (Wednesday)"][0]["id"] == 12
 
     @pytest.mark.parametrize(
         ("user", "error"),
@@ -285,7 +322,7 @@ class TestMarking:
                         "creation": "2025",
                         "status": "Continuing",
                     },
-                    "user": {"seen": True},
+                    "user": {"downloaded": True},
                 }
             },
         )
@@ -301,7 +338,7 @@ class TestMarking:
             "on_air": "2026-02-03",
             "downloaded": True,
         }
-        assert "/episodes/watched" in calls[0][0]
+        assert "/episodes/downloaded" in calls[0][0]
 
     def test_mark_episode_not_found_and_error(
         self, bs: Any, monkeypatch: pytest.MonkeyPatch
@@ -311,26 +348,47 @@ class TestMarking:
         _post(bs, monkeypatch, requests.RequestException("down"))
         assert bs.mark_episode_downloaded.func(1) == {"error": "Mark failed: down"}
 
+    def test_mark_episode_surfaces_api_error(
+        self, bs: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fake_post(url: str, **kwargs: Any) -> FakeResponse:
+            return FakeResponse(
+                {"errors": [{"code": 2001, "text": "Invalid token."}]},
+                status_code=400,
+            )
+
+        monkeypatch.setattr(bs.requests, "post", fake_post)
+        assert bs.mark_episode_downloaded.func(11) == {
+            "error": "Mark failed: HTTP 400: Invalid token. (code 2001)"
+        }
+
     def test_mark_season_downloaded(
         self, bs: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        calls = _post(bs, monkeypatch, {"episodes": {"1": {}, "2": {}}})
+        _get(bs, monkeypatch, {"episodes": [{"id": 1}, {"id": 2}, {}]})
+        posts = _post(bs, monkeypatch, {"episode": {}})
         assert bs.mark_season_downloaded.func(5, 2) == {
             "series_id": 5,
             "season": 2,
             "episodes": 2,
             "downloaded": True,
         }
-        assert "/seasons/watched" in calls[0][0]
-        assert "id=5" in calls[0][0]
-        assert "season=2" in calls[0][0]
+        assert len(posts) == 2
+        assert "/episodes/downloaded" in posts[0][0]
+        assert "id=1" in posts[0][0]
+        assert "id=2" in posts[1][0]
 
     def test_mark_season_not_found_and_error(
         self, bs: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _post(bs, monkeypatch, {"episodes": []})
+        _get(bs, monkeypatch, {"episodes": []})
         assert bs.mark_season_downloaded.func(5, 2) == {"error": "Season not found"}
-        _post(bs, monkeypatch, requests.RequestException("down"))
+        _get(bs, monkeypatch, requests.RequestException("down"))
         assert bs.mark_season_downloaded.func(5, 2) == {
             "error": "Mark season failed: down"
+        }
+        _get(bs, monkeypatch, {"episodes": [{"id": 1}]})
+        _post(bs, monkeypatch, requests.RequestException("post down"))
+        assert bs.mark_season_downloaded.func(5, 2) == {
+            "error": "Mark season failed: post down"
         }
