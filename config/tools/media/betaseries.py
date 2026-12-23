@@ -246,19 +246,16 @@ def check_series_planning(
         code = episode.get("code")
         if not date or not code:
             continue
-        user_info = episode.get("user") or {}
-        downloaded = user_info.get("downloaded", False)
-        if undownloaded and downloaded:
-            continue
         if count >= max_items:
             break
+        user_info = episode.get("user") or {}
         planning[f"{date} ({_date_to_weekday(date)})"].append(
             {
                 "show": _show_summary(episode.get("show", {})),
                 "id": episode.get("id"),
                 "code": code,
                 "episode_title": episode.get("title"),
-                "downloaded": downloaded,
+                "downloaded": user_info.get("seen", False),
             }
         )
         count += 1
@@ -279,7 +276,7 @@ def mark_episode_downloaded(
     if err := _require_auth():
         return err
     try:
-        data = _post("/episodes/downloaded", {"id": episode_id})
+        data = _post("/episodes/watched", {"id": episode_id})
     except requests.RequestException as e:
         return {"error": f"Mark failed: {e}"}
     episode = data.get("episode", {})
@@ -292,7 +289,7 @@ def mark_episode_downloaded(
         "id": episode.get("id"),
         "code": code,
         "on_air": date,
-        "downloaded": episode.get("user", {}).get("downloaded", False),
+        "downloaded": episode.get("user", {}).get("seen", False),
     }
 
 
@@ -314,20 +311,15 @@ def mark_season_downloaded(
     if err := _require_auth():
         return err
     try:
-        data = _get("/shows/episodes", {"id": series_id, "season": season})
-        episodes = data.get("episodes", [])
-        episode_ids = [
-            episode["id"] for episode in episodes if episode.get("id") is not None
-        ]
-        if not episode_ids:
-            return {"error": "Season not found"}
-        for episode_id in episode_ids:
-            _post("/episodes/downloaded", {"id": episode_id})
+        data = _post("/seasons/watched", {"id": series_id, "season": season})
     except requests.RequestException as e:
         return {"error": f"Mark season failed: {e}"}
+    episodes = data.get("episodes", {})
+    if not episodes:
+        return {"error": "Season not found"}
     return {
         "series_id": series_id,
         "season": season,
-        "episodes": len(episode_ids),
+        "episodes": len(episodes),
         "downloaded": True,
     }
