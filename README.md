@@ -17,7 +17,7 @@ A multi-agent Telegram bot built on [LangGraph Swarm](https://github.com/langcha
 - **Supersede & cancel** - a new same-chat message interrupts the running turn at its next step and is processed immediately (turns never overlap, history stays consistent); `/cancel` aborts the active run; 429 flood-waits are respected and capped at 60s
 - **Streaming edits** - tool logs and model reasoning stream into the message with live edits; final messages render as rich Telegram HTML via `sendRichMessage`, intermediate edits fall back to classic HTML with graceful failure handling
 - **Authenticated HTTP relay** - external services can securely enqueue a notice and self-prompt through `POST /relay`
-- **Docker-first** - `compose.yaml` runs the bot; `extended.yaml` adds optional Transmission and torrent-search services
+- **Docker-first** - `compose.yaml` runs the bot; `extended.yaml` adds optional Transmission, torrent-search, SearXNG and Scrapling services
 
 ## Requirements
 
@@ -39,7 +39,7 @@ Edit `.env` to set `TELEGRAM_BOT_TOKEN`, `OPENROUTER_API_KEY`, and `LLM_ORDER` /
 
 ```bash
 ./scripts/deploy-agent.sh    # bot only
-./scripts/deploy-tools.sh    # extended services (Transmission and torrent search)
+./scripts/deploy-tools.sh    # extended services (Transmission, torrent search, SearXNG, Scrapling)
 ```
 
 ## CLI

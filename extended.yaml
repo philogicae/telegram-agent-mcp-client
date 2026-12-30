@@ -113,6 +113,78 @@ services:
       - /mnt/disk1/shared/workspace/telegram-agent-mcp-client/data/torrent_search:/app/data
     <<: [*default-dns, *default-logging, *default-networks]
 
+  searxng:
+    container_name: searxng
+    image: docker.io/searxng/searxng:latest
+    pull_policy: always
+    restart: unless-stopped
+    ports:
+      - ${SEARXNG_PORT:-8080}:8080
+    mem_limit: 512m
+    cpus: 1.0
+    # Official image non-root user and cache-volume owner.
+    user: "977:977"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+      - /var/run
+    environment:
+      - SEARXNG_BASE_URL=${SEARXNG_BASE_URL:-http://localhost}
+    volumes:
+      - ${SEARXNG_CONFIG:-./docker-envs/searxng}:/etc/searxng:ro
+      - searxng-data:/var/cache/searxng:rw
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    <<: [*default-dns, *default-logging, *default-networks]
+
+  scrapling:
+    container_name: scrapling
+    image: ghcr.io/d4vinci/scrapling:latest
+    pull_policy: always
+    restart: unless-stopped
+    init: true
+    entrypoint: ["uv", "run", "--no-sync", "scrapling"]
+    command:
+      ["mcp", "--http", "--host", "0.0.0.0", "--port", "8080", "--no-auth"]
+    ports:
+      - ${SCRAPLING_PORT:-8081}:8080
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 512
+    shm_size: 1g
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+      - /run
+    environment:
+      - UV_CACHE_DIR=/tmp/uv-cache
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import socket; socket.create_connection(('127.0.0.1', 8080), 2).close()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    <<: [*default-dns, *default-logging, *default-networks]
+
 volumes:
   transmission_config:
   transmission_watch:
+  searxng-data:

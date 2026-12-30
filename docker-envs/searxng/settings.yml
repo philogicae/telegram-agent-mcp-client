@@ -1,0 +1,70 @@
+# Minimal canonical SearXNG config for the telegram-agent-mcp-client extended stack.
+# Everything else inherits upstream defaults (use_default_settings).
+# extended.yaml mounts this directory; do not point it at a stale local
+# searxng-config copy without search.formats json (API/MCP calls 403).
+use_default_settings:
+  engines:
+    keep_only:
+      - "duckduckgo web"
+      - "google cse"
+      - "bing"
+      - "yahoo"
+      - "brave"
+      - "mojeek"
+      - "yandex"
+
+general:
+  instance_name: "Telegram Agent Search"
+  # Contact URL advertised to upstream engines.
+  contact_url: "https://github.com/philogicae/telegram-agent-mcp-client"
+
+search:
+  # format=json is REQUIRED for API/MCP clients (mcp-searxng); the default
+  # html-only formats make every API query return 403 Forbidden.
+  formats:
+    - html
+    - json
+  # API/MCP clients never use browser autocomplete; skip that extra request.
+  autocomplete: ""
+  # Keep blocked-engine suspensions explicit across upstream image updates.
+  suspended_times:
+    SearxEngineAccessDenied: 180
+    SearxEngineCaptcha: 3600
+    SearxEngineTooManyRequests: 180
+
+server:
+  # Real secret required: recent searxng/searxng images (Granian-based) refuse
+  # to boot with the "ultrasecretkey" placeholder (entrypoint no longer
+  # replaces it, unlike older builds).
+  secret_key: "super_long_secret_que_seul_moi_connait_haha"
+  # Image proxying is an HTML-UI feature that costs memory; JSON search
+  # does not need it.
+  image_proxy: false
+  # Internal-only instance behind MCP clients.
+  limiter: false
+  public_instance: false
+
+outgoing:
+  # Default 3s can cut off slower engines; max_request_timeout stays inside
+  # mcp-searxng's 15s JSON timeout.
+  request_timeout: 5.0
+  max_request_timeout: 8.0
+
+# General web search engines only; DuckDuckGo's noai endpoint avoids its CAPTCHA.
+engines:
+  - name: "duckduckgo web"
+    disabled: false
+    base_url: "https://noai.duckduckgo.com"
+  - name: "google cse"
+    disabled: false
+  - name: "bing"
+    disabled: false
+  - name: "yahoo"
+    disabled: false
+  - name: "brave"
+    disabled: false
+  - name: "mojeek"
+    disabled: false
+    inactive: false
+  - name: "yandex"
+    disabled: false
